@@ -29,7 +29,7 @@ flowchart LR
 
     subgraph Storage["Standard Open Data Services"]
         PG["PostgreSQL 16+ (raw, adj, ref, derived, fs, filing, audit + RLS + Lineage CTEs + Job Queue)"]
-        S3["S3-Compatible Object Storage (MinIO local · R2/B2 MVP · S3/GCS later)"]
+        S3["S3-Compatible Object Storage (RustFS local · R2/B2 MVP · S3/GCS later)"]
     end
 
     LLM["LLM Provider Gateway (LiteLLM Adapter)"]
@@ -97,7 +97,7 @@ Every Sidewinder document is stored as a **Canonical Document Intermediate Repre
 | Primary Database | **PostgreSQL 16+** | Open-source gold standard; ACID transactions & exact `NUMERIC` precision for financial ledgers; native schemas map 1:1 to Fever House layers (`raw`, `adj`, `ref`, `derived`, `fs`, `filing`, `audit`); Row-Level Security (RLS) enforces strict multi-tenant isolation. |
 | Lineage, Entity & Formula Graphs | **PostgreSQL Edge Tables + Recursive CTEs** | Models provenance (`raw → adj → derived → fs/filing`), Master/Feeder hierarchies, and formula DAGs inside the same ACID database with sub-millisecond bounded traversals (and zero dual-write drift). |
 | ORM & Migrations | **SQLAlchemy 2.0 + Alembic** | Mature schema management, versioned migrations, and clean multi-schema support. |
-| Object / Blob Storage | **S3-Compatible Storage** (`MinIO` locally; **Cloudflare R2** or **Backblaze B2** in MVP) | Stores raw feed files, versioned Excel workbooks, prior PDFs, rendered charts, PDFs/Word/iXBRL outputs, and SEC receipts. Standard S3 API means trivial migration to AWS S3 / GCS. |
+| Object / Blob Storage | **S3-Compatible Storage** (`RustFS` locally; **Cloudflare R2** or **Backblaze B2** in MVP) | Stores raw feed files, versioned Excel workbooks, prior PDFs, rendered charts, PDFs/Word/iXBRL outputs, and SEC receipts. Standard S3 API means trivial migration to AWS S3 / GCS. |
 
 ### 4. Domain Engines (Onboarding, Excel, Charts, Beverley, AI)
 | Domain | Technology | Rationale |
@@ -165,7 +165,7 @@ Every MVP cost-saving choice is isolated behind an interface so future migration
 |---|---|---|
 | Hosting | Single VPS / PaaS + Docker Compose | AWS ECS/EKS, GCP Cloud Run/GKE, or Azure |
 | Database | Container or entry Managed Postgres | RDS / Cloud SQL Multi-AZ with encrypted PITR (plus Apache AGE or read-only graph projection if ever needed) |
-| Object Storage | Cloudflare R2 / MinIO (S3 API) | AWS S3 / GCS with KMS customer-managed keys |
+| Object Storage | Cloudflare R2 / RustFS (S3 API) | AWS S3 / GCS with KMS customer-managed keys |
 | Job Queue | Postgres-backed queue (`Procrastinate`) | Temporal or Redis/SQS-backed workers |
 | Real-Time Co-Editing | Single Yjs (`Hocuspocus`) container | Multi-instance Hocuspocus scaled via Redis pub/sub |
 | Auth / SSO | Built-in Argon2 + TOTP MFA | WorkOS / Okta / Entra ID (SAML & OIDC SSO) |
