@@ -1,4 +1,4 @@
-export type FilingType = "FORM_PF" | "FORM_N_PORT";
+export type FilingType = "FORM_PF" | "FORM_N_PORT" | "ADHOC";
 
 export interface FilingEnvelope {
   filing_id: string;

@@ -1,73 +1,49 @@
-# React + TypeScript + Vite
+# Torrance
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+Fund accounting, financial reporting, and regulatory filing automation platform for mid-market fund administrators.
 
-Currently, two official plugins are available:
+- **End-State Blueprint:** [docs/fever-house.md](./docs/fever-house.md)
+- **Tech Stack Framework:** [docs/tech-stack.md](./docs/tech-stack.md)
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+## Monorepo Layout
 
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the ESLint configuration
-
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
-
-```js
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-
-      // Remove tseslint.configs.recommended and replace with this
-      tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      tseslint.configs.stylisticTypeChecked,
-
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+```text
+├── apps/
+│   ├── web/              # React 19 + TypeScript + Vite SPA
+│   └── api/              # Python 3.12 + FastAPI + SQLAlchemy 2 + Alembic
+├── packages/
+│   └── api-client/       # Auto-generated TypeScript client from FastAPI OpenAPI
+├── infra/
+│   ├── docker-compose.yml
+│   ├── postgres-init.sql
+│   └── Dockerfiles/
+└── docs/
+    ├── fever-house.md
+    └── tech-stack.md
 ```
 
-You can also install [eslint-plugin-react-x](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-dom) for React-specific lint rules:
+## Quick Start (Local Development)
 
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
-
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
-```
+1. **Start local PostgreSQL 16 + S3-compatible object storage (RustFS):**
+   ```bash
+   docker compose -f infra/docker-compose.yml up -d postgres object-storage --wait
+   ```
+2. **Run database migrations & seed demo tenant/users/funds:**
+   ```bash
+   make migrate
+   make seed
+   ```
+3. **Run the API and web app:**
+   ```bash
+   cd apps/api && uv run uvicorn app.main:app --reload
+   npm run dev:web
+   ```
+4. **Regenerate typed TypeScript client after API schema changes:**
+   ```bash
+   make codegen
+   ```
+5. **Run verification checks:**
+   ```bash
+   make test-api
+   npm run typecheck
+   ```

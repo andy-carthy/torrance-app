@@ -59,7 +59,7 @@ function EmptyTab({ message }: { message: string }) {
 export function FilingDetailView({
   filing, payload,
   fundName, clientName,
-  validationResults, submissionResponse,
+  validationResults,
   activeTab, setActiveTab,
   showOverrides, setShowOverrides,
   showLineage, setShowLineage,
