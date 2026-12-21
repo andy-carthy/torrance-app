@@ -76,11 +76,91 @@
         "title": "AuditEventResponse",
         "type": "object"
       },
+      "BatchOnboardingSummaryResponse": {
+        "properties": {
+          "accession_number": {
+            "title": "Accession Number",
+            "type": "string"
+          },
+          "cik": {
+            "title": "Cik",
+            "type": "string"
+          },
+          "entity_name": {
+            "title": "Entity Name",
+            "type": "string"
+          },
+          "filing_category": {
+            "$ref": "#/components/schemas/SecFilingCategory"
+          },
+          "filing_purpose": {
+            "title": "Filing Purpose",
+            "type": "string"
+          },
+          "form_type": {
+            "title": "Form Type",
+            "type": "string"
+          },
+          "funds": {
+            "items": {
+              "$ref": "#/components/schemas/OnboardingSummaryResponse"
+            },
+            "title": "Funds",
+            "type": "array"
+          },
+          "is_n1a_filer": {
+            "title": "Is N1A Filer",
+            "type": "boolean"
+          },
+          "registration_form": {
+            "title": "Registration Form",
+            "type": "string"
+          },
+          "total_funds_onboarded": {
+            "title": "Total Funds Onboarded",
+            "type": "integer"
+          },
+          "total_notes": {
+            "title": "Total Notes",
+            "type": "integer"
+          },
+          "total_statements": {
+            "title": "Total Statements",
+            "type": "integer"
+          },
+          "total_tsr_documents": {
+            "title": "Total Tsr Documents",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "cik",
+          "entity_name",
+          "accession_number",
+          "form_type",
+          "filing_category",
+          "registration_form",
+          "filing_purpose",
+          "is_n1a_filer",
+          "total_funds_onboarded",
+          "total_statements",
+          "total_notes",
+          "total_tsr_documents",
+          "funds"
+        ],
+        "title": "BatchOnboardingSummaryResponse",
+        "type": "object"
+      },
       "Body_importSecFilingHtml": {
         "properties": {
           "accession_number": {
             "title": "Accession Number",
             "type": "string"
+          },
+          "build_tsr_per_class": {
+            "default": true,
+            "title": "Build Tsr Per Class",
+            "type": "boolean"
           },
           "cik": {
             "title": "Cik",
@@ -176,6 +256,13 @@
           "is_combined_trust": {
             "title": "Is Combined Trust",
             "type": "boolean"
+          },
+          "share_classes": {
+            "items": {
+              "$ref": "#/components/schemas/DiscoveredShareClassItem"
+            },
+            "title": "Share Classes",
+            "type": "array"
           }
         },
         "required": [
@@ -186,6 +273,52 @@
           "is_combined_trust"
         ],
         "title": "DiscoveredFundItem",
+        "type": "object"
+      },
+      "DiscoveredShareClassItem": {
+        "properties": {
+          "class_name": {
+            "title": "Class Name",
+            "type": "string"
+          },
+          "cost_per_10k": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Per 10K"
+          },
+          "expense_ratio": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expense Ratio"
+          },
+          "ticker": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ticker"
+          }
+        },
+        "required": [
+          "class_name"
+        ],
+        "title": "DiscoveredShareClassItem",
         "type": "object"
       },
       "DocumentListItem": {
@@ -226,8 +359,30 @@
             ],
             "title": "Sec Form"
           },
+          "share_class": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Share Class"
+          },
           "status": {
             "$ref": "#/components/schemas/SidewinderDocumentStatus"
+          },
+          "ticker": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ticker"
           },
           "title": {
             "title": "Title",
@@ -347,6 +502,17 @@
             ],
             "title": "Sec Form"
           },
+          "share_class": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Share Class"
+          },
           "statements": {
             "items": {
               "$ref": "#/components/schemas/StatementResponse"
@@ -359,6 +525,17 @@
           },
           "style_library": {
             "$ref": "#/components/schemas/StyleLibraryResponse"
+          },
+          "ticker": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ticker"
           },
           "title": {
             "title": "Title",
@@ -815,6 +992,13 @@
             "format": "uuid",
             "title": "Style Library Id",
             "type": "string"
+          },
+          "tsr_documents": {
+            "items": {
+              "$ref": "#/components/schemas/TsrDocumentRef"
+            },
+            "title": "Tsr Documents",
+            "type": "array"
           }
         },
         "required": [
@@ -1052,6 +1236,55 @@
         "title": "SampleCikItem",
         "type": "object"
       },
+      "SecBatchImportRequest": {
+        "properties": {
+          "accession_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Accession Number"
+          },
+          "build_tsr_per_class": {
+            "default": true,
+            "title": "Build Tsr Per Class",
+            "type": "boolean"
+          },
+          "cik": {
+            "maxLength": 20,
+            "minLength": 1,
+            "title": "Cik",
+            "type": "string"
+          },
+          "filing_category": {
+            "$ref": "#/components/schemas/SecFilingCategory",
+            "default": "N_CSR"
+          },
+          "fund_indices": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fund Indices"
+          }
+        },
+        "required": [
+          "cik"
+        ],
+        "title": "SecBatchImportRequest",
+        "type": "object"
+      },
       "SecFilingCategory": {
         "enum": [
           "N_CSR",
@@ -1136,6 +1369,11 @@
             ],
             "title": "Accession Number"
           },
+          "build_tsr_per_class": {
+            "default": true,
+            "title": "Build Tsr Per Class",
+            "type": "boolean"
+          },
           "cik": {
             "maxLength": 20,
             "minLength": 1,
@@ -1177,6 +1415,10 @@
           "filing_category": {
             "$ref": "#/components/schemas/SecFilingCategory"
           },
+          "filing_purpose": {
+            "title": "Filing Purpose",
+            "type": "string"
+          },
           "form_type": {
             "title": "Form Type",
             "type": "string"
@@ -1188,9 +1430,25 @@
             "title": "Funds",
             "type": "array"
           },
+          "is_n1a_filer": {
+            "title": "Is N1A Filer",
+            "type": "boolean"
+          },
           "raw_size_bytes": {
             "title": "Raw Size Bytes",
             "type": "integer"
+          },
+          "registration_form": {
+            "title": "Registration Form",
+            "type": "string"
+          },
+          "total_tsr_classes": {
+            "title": "Total Tsr Classes",
+            "type": "integer"
+          },
+          "will_build_tsr": {
+            "title": "Will Build Tsr",
+            "type": "boolean"
           }
         },
         "required": [
@@ -1199,6 +1457,11 @@
           "accession_number",
           "form_type",
           "filing_category",
+          "registration_form",
+          "filing_purpose",
+          "is_n1a_filer",
+          "will_build_tsr",
+          "total_tsr_classes",
           "raw_size_bytes",
           "funds"
         ],
@@ -1236,6 +1499,11 @@
               }
             ],
             "title": "Fiscal Year End"
+          },
+          "registration_form": {
+            "default": "UNKNOWN",
+            "title": "Registration Form",
+            "type": "string"
           },
           "sic_description": {
             "title": "Sic Description",
@@ -1278,6 +1546,7 @@
       "SidewinderDocumentType": {
         "enum": [
           "SHAREHOLDER_REPORT",
+          "TSR",
           "PROSPECTUS",
           "FINANCIAL_STATEMENTS"
         ],
@@ -1465,6 +1734,41 @@
           "tokens_json"
         ],
         "title": "StyleLibraryUpdateRequest",
+        "type": "object"
+      },
+      "TsrDocumentRef": {
+        "properties": {
+          "class_name": {
+            "title": "Class Name",
+            "type": "string"
+          },
+          "document_id": {
+            "format": "uuid",
+            "title": "Document Id",
+            "type": "string"
+          },
+          "ticker": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ticker"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "document_id",
+          "class_name",
+          "title"
+        ],
+        "title": "TsrDocumentRef",
         "type": "object"
       },
       "UserRole": {
@@ -1997,6 +2301,53 @@
         ]
       }
     },
+    "/api/v1/onboarding/sec/import-batch": {
+      "post": {
+        "description": "Onboard all confirmed funds in a filing with full Notes/Monikers analysis and per-class TSRs for N-1A filers.",
+        "operationId": "importSecFilingBatch",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SecBatchImportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchOnboardingSummaryResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Import Sec Filing Batch",
+        "tags": [
+          "onboarding"
+        ]
+      }
+    },
     "/api/v1/onboarding/sec/import-html": {
       "post": {
         "operationId": "importSecFilingHtml",
@@ -2045,7 +2396,7 @@
     },
     "/api/v1/onboarding/sec/inspect": {
       "get": {
-        "description": "Download (and cache) an SEC filing to discover all individual Funds/Series and statements inside it.",
+        "description": "Download & scan an SEC filing to detect filing type, all Funds/Series, and per-class TSRs before confirmation.",
         "operationId": "inspectSecFiling",
         "parameters": [
           {
@@ -2062,12 +2413,18 @@
           {
             "in": "query",
             "name": "accession_number",
-            "required": true,
+            "required": false,
             "schema": {
-              "maxLength": 40,
-              "minLength": 5,
-              "title": "Accession Number",
-              "type": "string"
+              "anyOf": [
+                {
+                  "maxLength": 40,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Accession Number"
             }
           },
           {
@@ -2268,6 +2625,45 @@
       }
     },
     "/api/v1/sidewinder/documents/{document_id}": {
+      "delete": {
+        "operationId": "deleteSidewinderDoc",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "document_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Document Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Delete Document",
+        "tags": [
+          "sidewinder"
+        ]
+      },
       "get": {
         "operationId": "getSidewinderDoc",
         "parameters": [

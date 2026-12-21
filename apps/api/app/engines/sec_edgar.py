@@ -38,6 +38,43 @@ class SecEntityProfile:
     fiscal_year_end: str | None
     state_of_incorporation: str | None
     filings: list[SecFilingCandidate]
+    registration_form: str = "UNKNOWN"
+
+
+def detect_registration_form(recent_forms: list[str]) -> str:
+    """Detect whether the registrant is an N-1A open-end filer, N-2 closed-end filer, or UIT."""
+    upper_forms = {str(f).strip().upper() for f in recent_forms[:250]}
+    if upper_forms & {"N-1A", "N-1A/A", "485BPOS", "485APOS", "497K", "N-MFP", "N-MFP2", "N-MFP3"}:
+        return "N-1A"
+    if upper_forms & {"N-2", "N-2/A", "486BPOS", "486APOS"}:
+        return "N-2"
+    if upper_forms & {"N-3", "N-4", "N-6"}:
+        return "N-4"
+    if upper_forms & {"S-6", "485BXT"}:
+        return "S-6"
+    return "UNKNOWN"
+
+
+def describe_filing_purpose(form_type: str, registration_form: str) -> str:
+    ft = form_type.strip().upper()
+    filer_label = (
+        "Form N-1A Open-End Filer"
+        if registration_form == "N-1A"
+        else "Form N-2 Closed-End Filer"
+        if registration_form == "N-2"
+        else "Unit Investment Trust (S-6)"
+        if registration_form == "S-6"
+        else "Registered Investment Company"
+    )
+    if ft in {"N-CSR", "N-CSR/A"}:
+        return f"Annual Certified Shareholder Report ({ft}) · {filer_label}"
+    if ft in {"N-CSRS", "N-CSRS/A"}:
+        return f"Semi-Annual Certified Shareholder Report ({ft}) · {filer_label}"
+    if ft in {"485BPOS", "485APOS", "N-1A", "N-1A/A", "N-2", "N-2/A"}:
+        return f"Statutory Prospectus ({ft}) · {filer_label}"
+    if ft in {"497", "497K"}:
+        return f"Prospectus / Summary Prospectus Supplement ({ft}) · {filer_label}"
+    return f"SEC Filing ({ft}) · {filer_label}"
 
 
 def normalize_cik(raw_cik: str) -> str:
@@ -85,6 +122,8 @@ def parse_submissions_payload(
     primary_docs = recent.get("primaryDocument", [])
     descriptions = recent.get("primaryDocDescription", [])
 
+    reg_form = detect_registration_form(forms)
+
     candidates: list[SecFilingCandidate] = []
     for idx, form in enumerate(forms):
         cat = classify_form_category(str(form))
@@ -123,6 +162,7 @@ def parse_submissions_payload(
         fiscal_year_end=payload.get("fiscalYearEnd") or None,
         state_of_incorporation=payload.get("stateOfIncorporation") or None,
         filings=candidates,
+        registration_form=reg_form,
     )
 
 
@@ -140,10 +180,8 @@ def pick_best_filing_candidate(
         ]
         if preferred:
             return preferred[0]
-    else:
-        preferred = [f for f in filings if f.form_type.upper() == "N-CSR"]
-        if preferred:
-            return preferred[0]
+        return filings[0]
+    # For N-CSR / N-CSRS, return the newest filing directly (whether N-CSR or N-CSRS)
     return filings[0]
 
 
@@ -181,7 +219,7 @@ class SecEdgarClient:
     ) -> tuple[bytes, str]:
         url = build_edgar_archive_url(cik10, accession_number, primary_document)
         async with httpx.AsyncClient(
-            headers=self._headers, timeout=60.0, follow_redirects=True
+            headers=self._headers, timeout=90.0, follow_redirects=True
         ) as client:
             resp = await client.get(url)
             resp.raise_for_status()
@@ -189,8 +227,8 @@ class SecEdgarClient:
 
 
 CURATED_SAMPLE_CIKS = [
-    {"cik": "0000036405", "name": "Vanguard Index Funds", "hint": "N-CSR & 485BPOS Prospectus"},
-    {"cik": "0000884394", "name": "SPDR S&P 500 ETF Trust", "hint": "N-CSR & 485BPOS Prospectus"},
-    {"cik": "0000024238", "name": "Fidelity Contrafund", "hint": "N-CSR & 485BPOS Prospectus"},
-    {"cik": "0001100663", "name": "iShares Trust", "hint": "N-CSR & 485BPOS Prospectus"},
+    {"cik": "0000842790", "name": "Invesco Investment Securities", "hint": "N-1A · 9 Funds & 52 Class TSRs"},
+    {"cik": "0000036405", "name": "Vanguard Index Funds", "hint": "N-1A · 4 Funds & Class TSRs"},
+    {"cik": "0000024238", "name": "Fidelity Contrafund", "hint": "N-1A · 4 Funds & Class TSRs"},
+    {"cik": "0001100663", "name": "iShares Trust", "hint": "N-1A · Multi-ETF Trust"},
 ]

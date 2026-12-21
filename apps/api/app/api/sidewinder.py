@@ -100,6 +100,8 @@ class DocumentListItem(BaseModel):
     document_type: SidewinderDocumentType
     status: SidewinderDocumentStatus
     sec_form: str | None
+    share_class: str | None = None
+    ticker: str | None = None
     period_label: str
     updated_at: datetime
 
@@ -114,6 +116,8 @@ class DocumentWorkspaceResponse(BaseModel):
     document_type: SidewinderDocumentType
     status: SidewinderDocumentStatus
     sec_form: str | None
+    share_class: str | None = None
+    ticker: str | None = None
     moniker_values: dict[str, str]
     style_library: StyleLibraryResponse
     statements: list[StatementResponse]
@@ -292,6 +296,8 @@ async def list_documents(
             document_type=SidewinderDocumentType(d.document_type),
             status=SidewinderDocumentStatus(d.status),
             sec_form=d.ir_json.get("sec_form"),
+            share_class=d.ir_json.get("share_class"),
+            ticker=d.ir_json.get("ticker"),
             period_label=period_map.get(d.period_id, "Current Period") if d.period_id else "Current Period",
             updated_at=d.updated_at,
         )
@@ -322,6 +328,8 @@ async def get_document(
         document_type=SidewinderDocumentType(doc.document_type),
         status=SidewinderDocumentStatus(doc.status),
         sec_form=doc.ir_json.get("sec_form"),
+        share_class=doc.ir_json.get("share_class"),
+        ticker=doc.ir_json.get("ticker"),
         moniker_values=dict(doc.moniker_values_json),
         style_library=StyleLibraryResponse.model_validate(style),
         statements=[
@@ -340,6 +348,41 @@ async def get_document(
         notes=[NoteResponse.model_validate(n) for n in notes],
         updated_at=doc.updated_at,
     )
+
+
+@router.delete(
+    "/documents/{document_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    operation_id="deleteSidewinderDoc",
+)
+async def delete_document(
+    document_id: UUID,
+    principal: AuthenticatedPrincipal = Depends(
+        require_roles(UserRole.ADMIN, UserRole.CONTROLLER, UserRole.PREPARER)
+    ),
+    session: AsyncSession = Depends(get_db_session),
+) -> Response:
+    doc = (
+        await session.execute(
+            select(SidewinderDocument).where(SidewinderDocument.id == document_id)
+        )
+    ).scalar_one_or_none()
+    if doc is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
+    doc_title = doc.title
+    await session.delete(doc)
+    await session.flush()
+    await record_audit_event(
+        session,
+        tenant_id=principal.tenant_id,
+        actor_id=principal.user_id,
+        actor_role=principal.role.value,
+        action="sidewinder.document_deleted",
+        target_type="sidewinder_document",
+        target_id=str(document_id),
+        payload={"title": doc_title},
+    )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.patch(

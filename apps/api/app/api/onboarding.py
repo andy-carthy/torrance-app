@@ -1,4 +1,12 @@
-"""Automated SEC EDGAR Onboarding API (N-CSR & Prospectus -> Fund, Statements, Notes, Style, Sidewinder)."""
+"""Automated SEC EDGAR Onboarding API.
+
+Supports:
+  - Entity lookup + registration form detection (N-1A, N-2, S-6)
+  - Full-filing inspection discovering all Funds/Series, Item 7 GAAP statements, Notes,
+    and Item 1 per-class Tailored Shareholder Reports (TSRs)
+  - Confirmed batch onboarding (onboard all funds or remove individual funds), running
+    full Notes & Moniker analysis per fund and building per-class Sidewinder TSRs for N-1A filers
+"""
 
 from collections import OrderedDict
 from datetime import date
@@ -21,10 +29,17 @@ from app.engines.sec_edgar import (
     CURATED_SAMPLE_CIKS,
     SecEdgarClient,
     SecFilingCandidate,
+    describe_filing_purpose,
     normalize_cik,
     pick_best_filing_candidate,
 )
-from app.engines.sec_parser import discover_filing_funds, parse_sec_filing_html
+from app.engines.sec_parser import (
+    DiscoveredFundSection,
+    ParsedTsrReport,
+    detect_filing_html_signals,
+    discover_filing_funds,
+    parse_sec_filing_html,
+)
 from app.models.fs import Statement, StatementLine, StatementSourceType
 from app.models.raw import SecFiling, SecFilingCategory
 from app.models.ref import (
@@ -45,7 +60,7 @@ from app.models.sidewinder import (
 
 router = APIRouter(prefix="/onboarding", tags=["onboarding"])
 
-# Small in-memory LRU cache (max 4 recent EDGAR downloads) so Inspect -> Import avoids re-downloading 20MB+ filings.
+# Small in-memory LRU cache (max 4 recent EDGAR downloads) so Inspect -> Confirm Batch avoids re-downloading 25MB+ filings.
 _FILING_DOWNLOAD_CACHE: OrderedDict[tuple[str, str], tuple[bytes, str]] = OrderedDict()
 _MAX_CACHED_FILINGS = 4
 
@@ -90,7 +105,15 @@ class SecLookupResponse(BaseModel):
     sic_description: str
     fiscal_year_end: str | None
     state_of_incorporation: str | None
+    registration_form: str = "UNKNOWN"
     filings: list[SecFilingOptionResponse]
+
+
+class DiscoveredShareClassItem(BaseModel):
+    class_name: str
+    ticker: str | None = None
+    cost_per_10k: str | None = None
+    expense_ratio: str | None = None
 
 
 class DiscoveredFundItem(BaseModel):
@@ -99,6 +122,7 @@ class DiscoveredFundItem(BaseModel):
     detected_statements: list[str]
     has_notes: bool
     is_combined_trust: bool
+    share_classes: list[DiscoveredShareClassItem] = Field(default_factory=list)
 
 
 class SecInspectResponse(BaseModel):
@@ -107,6 +131,11 @@ class SecInspectResponse(BaseModel):
     accession_number: str
     form_type: str
     filing_category: SecFilingCategory
+    registration_form: str
+    filing_purpose: str
+    is_n1a_filer: bool
+    will_build_tsr: bool
+    total_tsr_classes: int
     raw_size_bytes: int
     funds: list[DiscoveredFundItem]
 
@@ -116,6 +145,22 @@ class SecImportRequest(BaseModel):
     filing_category: SecFilingCategory = SecFilingCategory.N_CSR
     accession_number: str | None = None
     fund_section_index: int = Field(default=0, ge=0, le=50)
+    build_tsr_per_class: bool = True
+
+
+class SecBatchImportRequest(BaseModel):
+    cik: str = Field(min_length=1, max_length=20)
+    filing_category: SecFilingCategory = SecFilingCategory.N_CSR
+    accession_number: str | None = None
+    fund_indices: list[int] | None = None
+    build_tsr_per_class: bool = True
+
+
+class TsrDocumentRef(BaseModel):
+    document_id: UUID
+    class_name: str
+    ticker: str | None = None
+    title: str
 
 
 class OnboardingSummaryResponse(BaseModel):
@@ -133,7 +178,24 @@ class OnboardingSummaryResponse(BaseModel):
     statement_count: int
     note_count: int
     moniker_count: int
+    tsr_documents: list[TsrDocumentRef] = Field(default_factory=list)
     steps_completed: list[str]
+
+
+class BatchOnboardingSummaryResponse(BaseModel):
+    cik: str
+    entity_name: str
+    accession_number: str
+    form_type: str
+    filing_category: SecFilingCategory
+    registration_form: str
+    filing_purpose: str
+    is_n1a_filer: bool
+    total_funds_onboarded: int
+    total_statements: int
+    total_notes: int
+    total_tsr_documents: int
+    funds: list[OnboardingSummaryResponse]
 
 
 def get_sec_client() -> SecEdgarClient:
@@ -145,6 +207,153 @@ def _build_fund_code(cik10: str, fund_section_index: int, multi_fund: bool) -> s
     if multi_fund:
         return f"{base}-F{fund_section_index + 1}"
     return base
+
+
+async def _upsert_sidewinder_document(
+    session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    fund_id: UUID,
+    period_id: UUID,
+    style_library_id: UUID,
+    sec_filing_id: UUID,
+    title: str,
+    document_type: SidewinderDocumentType,
+    moniker_values: dict[str, str],
+    ir_payload: dict[str, Any],
+) -> SidewinderDocument:
+    """Create or update in place when re-importing the same filing/fund/document title."""
+    existing = (
+        await session.execute(
+            select(SidewinderDocument).where(
+                SidewinderDocument.fund_id == fund_id,
+                SidewinderDocument.sec_filing_id == sec_filing_id,
+                SidewinderDocument.document_type == document_type.value,
+                SidewinderDocument.title == title,
+            )
+        )
+    ).scalar_one_or_none()
+    if existing is not None:
+        existing.period_id = period_id
+        existing.style_library_id = style_library_id
+        existing.moniker_values_json = moniker_values
+        existing.ir_json = ir_payload
+        await session.flush()
+        return existing
+
+    doc = SidewinderDocument(
+        tenant_id=tenant_id,
+        fund_id=fund_id,
+        period_id=period_id,
+        style_library_id=style_library_id,
+        sec_filing_id=sec_filing_id,
+        title=title,
+        document_type=document_type.value,
+        status=SidewinderDocumentStatus.DRAFT.value,
+        moniker_values_json=moniker_values,
+        ir_json=ir_payload,
+    )
+    session.add(doc)
+    await session.flush()
+    return doc
+
+
+async def _persist_tsr_document(
+    session: AsyncSession,
+    *,
+    principal: AuthenticatedPrincipal,
+    fund: Fund,
+    period: ReportingPeriod,
+    sec_filing: SecFiling,
+    style_lib: StyleLibrary,
+    tsr: ParsedTsrReport,
+    form_type: str,
+    cik10: str,
+    accession_number: str,
+) -> TsrDocumentRef:
+    tsr_stmt_ids: list[str] = []
+    for s_idx, stmt in enumerate(tsr.statements):
+        db_stmt = Statement(
+            tenant_id=principal.tenant_id,
+            fund_id=fund.id,
+            period_id=period.id,
+            sec_filing_id=sec_filing.id,
+            statement_type=stmt.statement_type.value,
+            title=stmt.title,
+            subtitle=stmt.subtitle,
+            source_type=StatementSourceType.SEC_IMPORT.value,
+            columns_json=stmt.columns,
+            display_order=s_idx,
+        )
+        session.add(db_stmt)
+        await session.flush()
+        tsr_stmt_ids.append(str(db_stmt.id))
+        for line in stmt.lines:
+            session.add(
+                StatementLine(
+                    tenant_id=principal.tenant_id,
+                    statement_id=db_stmt.id,
+                    row_order=line.row_order,
+                    row_type=line.row_type.value,
+                    indent_level=line.indent_level,
+                    label=line.label,
+                    primary_amount=line.primary_amount,
+                    values_json=line.values,
+                    source_lineage_json=line.source_lineage,
+                )
+            )
+
+    tsr_note_ids: list[str] = []
+    for n_idx, note in enumerate(tsr.notes):
+        db_note = SidewinderNote(
+            tenant_id=principal.tenant_id,
+            fund_id=fund.id,
+            sec_filing_id=sec_filing.id,
+            note_key=f"tsr_{tsr.class_name.lower().replace(' ', '_')[:24]}_{note.note_key}"[:80],
+            title=note.title,
+            category=note.category,
+            display_order=n_idx,
+            body_template=note.body_template,
+            detected_monikers_json=note.detected_monikers,
+        )
+        session.add(db_note)
+        await session.flush()
+        tsr_note_ids.append(str(db_note.id))
+
+    doc_title = (
+        f"TSR — {tsr.class_name} ({tsr.ticker})"
+        if tsr.ticker
+        else f"TSR — {tsr.class_name}"
+    )
+    ir_payload: dict[str, Any] = {
+        "version": "1.0",
+        "source": "sec_edgar_tsr",
+        "sec_form": form_type,
+        "cik": cik10,
+        "accession_number": accession_number,
+        "share_class": tsr.class_name,
+        "ticker": tsr.ticker,
+        "statement_ids": tsr_stmt_ids,
+        "note_ids": tsr_note_ids,
+    }
+    tsr_doc = await _upsert_sidewinder_document(
+        session,
+        tenant_id=principal.tenant_id,
+        fund_id=fund.id,
+        period_id=period.id,
+        style_library_id=style_lib.id,
+        sec_filing_id=sec_filing.id,
+        title=doc_title,
+        document_type=SidewinderDocumentType.TSR,
+        moniker_values=tsr.monikers,
+        ir_payload=ir_payload,
+    )
+    return TsrDocumentRef(
+        document_id=tsr_doc.id,
+        class_name=tsr.class_name,
+        ticker=tsr.ticker,
+        title=doc_title,
+    )
 
 
 async def _persist_imported_filing(
@@ -163,6 +372,9 @@ async def _persist_imported_filing(
     source_url: str,
     raw_bytes: bytes,
     fund_section_index: int = 0,
+    build_tsr: bool = False,
+    discovered: list[DiscoveredFundSection] | None = None,
+    skip_storage_upload: bool = False,
 ) -> OnboardingSummaryResponse:
     effective_date = report_date or filing_date or date.today()
     period_label = effective_date.strftime("%B %d, %Y")
@@ -175,17 +387,20 @@ async def _persist_imported_filing(
         entity_name=entity_name,
         period_label=period_label,
         fund_section_index=fund_section_index,
+        build_tsr=build_tsr,
+        discovered=discovered,
     )
     resolved_fund_name = (parsed.selected_fund_name or entity_name).strip()
     is_multi_fund = len(parsed.discovered_funds) > 1
 
-    # 1. Archive immutable raw filing in S3-compatible object storage
+    # 1. Archive immutable raw filing in S3-compatible object storage (once per accession in batch)
     storage_key = tenant_object_key(
         principal.tenant_id,
         f"sec/{cik10}/{accession_number}",
         primary_document,
     )
-    storage.put_bytes(storage_key, raw_bytes, content_type="text/html; charset=utf-8")
+    if not skip_storage_upload:
+        storage.put_bytes(storage_key, raw_bytes, content_type="text/html; charset=utf-8")
 
     # 2. Create or reuse ref.funds anchor (lifecycle_status = CONFIGURING)
     fund_code = _build_fund_code(cik10, fund_section_index, is_multi_fund)
@@ -259,18 +474,24 @@ async def _persist_imported_filing(
         session.add(sec_filing)
         await session.flush()
 
-    # 5. Persist extracted Style Library
-    style_lib = StyleLibrary(
-        tenant_id=principal.tenant_id,
-        name=f"{entity_name} — {form_type} Style",
-        is_default=False,
-        tokens_json=parsed.style_tokens,
-        source_sec_filing_id=sec_filing.id,
-    )
-    session.add(style_lib)
-    await session.flush()
+    # 5. Persist extracted Style Library (reuse if already extracted for this filing)
+    style_lib = (
+        await session.execute(
+            select(StyleLibrary).where(StyleLibrary.source_sec_filing_id == sec_filing.id)
+        )
+    ).scalars().first()
+    if style_lib is None:
+        style_lib = StyleLibrary(
+            tenant_id=principal.tenant_id,
+            name=f"{entity_name} — {form_type} Style",
+            is_default=False,
+            tokens_json=parsed.style_tokens,
+            source_sec_filing_id=sec_filing.id,
+        )
+        session.add(style_lib)
+        await session.flush()
 
-    # 6. Persist extracted Statements & Statement Lines (fs schema)
+    # 6. Persist extracted Item 7 GAAP Statements & Lines (fs schema)
     created_stmt_ids: list[str] = []
     for s_idx, stmt in enumerate(parsed.statements):
         db_stmt = Statement(
@@ -322,7 +543,7 @@ async def _persist_imported_filing(
         await session.flush()
         created_note_ids.append(str(db_note.id))
 
-    # 8. Assemble Canonical Document IR in sidewinder.documents
+    # 8. Assemble Canonical Document IR for the main Financial Report / Prospectus
     doc_type = (
         SidewinderDocumentType.PROSPECTUS
         if filing_category == SecFilingCategory.PROSPECTUS
@@ -331,7 +552,7 @@ async def _persist_imported_filing(
     doc_title = (
         f"Statutory Prospectus ({form_type})"
         if filing_category == SecFilingCategory.PROSPECTUS
-        else f"Shareholder Report & Financial Statements ({form_type})"
+        else f"Financial Statements & Notes ({form_type})"
     )
     ir_payload: dict[str, Any] = {
         "version": "1.0",
@@ -344,20 +565,35 @@ async def _persist_imported_filing(
         "statement_ids": created_stmt_ids,
         "note_ids": created_note_ids,
     }
-    doc = SidewinderDocument(
+    doc = await _upsert_sidewinder_document(
+        session,
         tenant_id=principal.tenant_id,
         fund_id=fund.id,
         period_id=period.id,
         style_library_id=style_lib.id,
         sec_filing_id=sec_filing.id,
         title=doc_title,
-        document_type=doc_type.value,
-        status=SidewinderDocumentStatus.DRAFT.value,
-        moniker_values_json=parsed.monikers,
-        ir_json=ir_payload,
+        document_type=doc_type,
+        moniker_values=parsed.monikers,
+        ir_payload=ir_payload,
     )
-    session.add(doc)
-    await session.flush()
+
+    # 9. Build dedicated Sidewinder TSR documents for every Share Class (N-1A N-CSR filers)
+    tsr_refs: list[TsrDocumentRef] = []
+    for tsr in parsed.tsr_reports:
+        tsr_ref = await _persist_tsr_document(
+            session,
+            principal=principal,
+            fund=fund,
+            period=period,
+            sec_filing=sec_filing,
+            style_lib=style_lib,
+            tsr=tsr,
+            form_type=form_type,
+            cik10=cik10,
+            accession_number=accession_number,
+        )
+        tsr_refs.append(tsr_ref)
 
     await record_audit_event(
         session,
@@ -377,8 +613,21 @@ async def _persist_imported_filing(
             "fund_section_index": fund_section_index,
             "statements": len(created_stmt_ids),
             "notes": len(created_note_ids),
+            "tsr_classes": len(tsr_refs),
         },
     )
+
+    steps = [
+        f"Fetched SEC {form_type} ({accession_number})",
+        "Archived raw filing to object storage",
+        f"Onboarded fund '{fund.name}' ({fund.fund_code} · {fund.lifecycle_status})",
+        f"Extracted {len(created_stmt_ids)} GAAP statement/schedule tables",
+        f"Analyzed {len(created_note_ids)} structured Notes & {len(parsed.monikers)} monikers",
+    ]
+    if tsr_refs:
+        steps.append(f"Built {len(tsr_refs)} per-class Tailored Shareholder Reports (TSR)")
+    else:
+        steps.append("Extracted Style Library & compiled Sidewinder Document IR")
 
     return OnboardingSummaryResponse(
         fund_id=fund.id,
@@ -395,15 +644,24 @@ async def _persist_imported_filing(
         statement_count=len(created_stmt_ids),
         note_count=len(created_note_ids),
         moniker_count=len(parsed.monikers),
-        steps_completed=[
-            f"Fetched SEC {form_type} ({accession_number})",
-            "Archived raw filing to object storage",
-            f"Harvested fund '{fund.name}' ({fund.fund_code} · {fund.lifecycle_status})",
-            f"Extracted {len(created_stmt_ids)} GAAP statement/schedule tables",
-            f"Built {len(created_note_ids)} structured Notes Library sections & {len(parsed.monikers)} monikers",
-            "Extracted Style Library & compiled Sidewinder Document IR",
-        ],
+        tsr_documents=tsr_refs,
+        steps_completed=steps,
     )
+
+
+async def _fetch_or_cached(
+    sec_client: SecEdgarClient,
+    cik10: str,
+    target: SecFilingCandidate,
+) -> tuple[bytes, str]:
+    cached = _cache_get(cik10, target.accession_number)
+    if cached is not None:
+        return cached
+    raw_bytes, source_url = await sec_client.fetch_filing_bytes(
+        cik10, target.accession_number, target.primary_document
+    )
+    _cache_put(cik10, target.accession_number, raw_bytes, source_url)
+    return raw_bytes, source_url
 
 
 @router.get("/sec/samples", response_model=list[SampleCikItem], operation_id="listSecSamples")
@@ -444,6 +702,7 @@ async def lookup_sec_entity(
         sic_description=profile.sic_description,
         fiscal_year_end=profile.fiscal_year_end,
         state_of_incorporation=profile.state_of_incorporation,
+        registration_form=profile.registration_form,
         filings=[
             SecFilingOptionResponse(
                 accession_number=f.accession_number,
@@ -463,12 +722,12 @@ async def lookup_sec_entity(
 @router.get("/sec/inspect", response_model=SecInspectResponse, operation_id="inspectSecFiling")
 async def inspect_sec_filing(
     cik: str = Query(min_length=1, max_length=20),
-    accession_number: str = Query(min_length=5, max_length=40),
+    accession_number: str | None = Query(default=None, max_length=40),
     category: SecFilingCategory = Query(default=SecFilingCategory.N_CSR),
     _principal: AuthenticatedPrincipal = Depends(get_current_principal),
     sec_client: SecEdgarClient = Depends(get_sec_client),
 ) -> SecInspectResponse:
-    """Download (and cache) an SEC filing to discover all individual Funds/Series and statements inside it."""
+    """Download & scan an SEC filing to detect filing type, all Funds/Series, and per-class TSRs before confirmation."""
     try:
         profile = await sec_client.lookup_entity(cik, category_filter=category)
     except ValueError as exc:
@@ -479,39 +738,52 @@ async def inspect_sec_filing(
             detail=f"Failed to query SEC EDGAR for CIK {cik}: {exc}",
         ) from exc
 
-    target = next((f for f in profile.filings if f.accession_number == accession_number), None)
+    target: SecFilingCandidate | None = None
+    if accession_number:
+        target = next((f for f in profile.filings if f.accession_number == accession_number), None)
+    elif profile.filings:
+        target = pick_best_filing_candidate(profile.filings, category)
+
     if target is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Accession {accession_number} not found in recent {category.value} filings for CIK {profile.cik}",
+            detail=f"No matching {category.value} filing found on SEC EDGAR for CIK {profile.cik}",
         )
 
-    cached = _cache_get(profile.cik, target.accession_number)
-    if cached is not None:
-        raw_bytes, _source_url = cached
-    else:
-        try:
-            raw_bytes, source_url = await sec_client.fetch_filing_bytes(
-                profile.cik, target.accession_number, target.primary_document
-            )
-            _cache_put(profile.cik, target.accession_number, raw_bytes, source_url)
-        except Exception as exc:
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail=f"Failed to download SEC filing document: {exc}",
-            ) from exc
+    try:
+        raw_bytes, _source_url = await _fetch_or_cached(sec_client, profile.cik, target)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Failed to download SEC filing document: {exc}",
+        ) from exc
 
+    signals = detect_filing_html_signals(raw_bytes)
+    reg_form = (
+        profile.registration_form
+        if profile.registration_form != "UNKNOWN"
+        else signals["inferred_registration_form"]
+    )
+    is_n1a = reg_form == "N-1A" or bool(signals["has_tsr_item1"])
     discovered = discover_filing_funds(
         raw_bytes,
         category=target.filing_category,
         entity_name=profile.entity_name,
     )
+    total_tsr_classes = sum(len(f.share_classes) for f in discovered)
+    will_build_tsr = is_n1a and target.filing_category == SecFilingCategory.N_CSR and total_tsr_classes > 0
+
     return SecInspectResponse(
         cik=profile.cik,
         entity_name=profile.entity_name,
         accession_number=target.accession_number,
         form_type=target.form_type,
         filing_category=target.filing_category,
+        registration_form=reg_form,
+        filing_purpose=describe_filing_purpose(target.form_type, reg_form),
+        is_n1a_filer=is_n1a,
+        will_build_tsr=will_build_tsr,
+        total_tsr_classes=total_tsr_classes,
         raw_size_bytes=len(raw_bytes),
         funds=[
             DiscoveredFundItem(
@@ -520,9 +792,129 @@ async def inspect_sec_filing(
                 detected_statements=f.detected_statements,
                 has_notes=f.has_notes,
                 is_combined_trust=f.is_combined_trust,
+                share_classes=[
+                    DiscoveredShareClassItem(
+                        class_name=c.class_name,
+                        ticker=c.ticker,
+                        cost_per_10k=c.cost_per_10k,
+                        expense_ratio=c.expense_ratio,
+                    )
+                    for c in f.share_classes
+                ],
             )
             for f in discovered
         ],
+    )
+
+
+@router.post(
+    "/sec/import-batch",
+    response_model=BatchOnboardingSummaryResponse,
+    status_code=status.HTTP_201_CREATED,
+    operation_id="importSecFilingBatch",
+)
+async def import_sec_filing_batch(
+    body: SecBatchImportRequest,
+    principal: AuthenticatedPrincipal = Depends(
+        require_roles(UserRole.ADMIN, UserRole.CONTROLLER, UserRole.PREPARER)
+    ),
+    session: AsyncSession = Depends(get_db_session),
+    storage: StorageAdapter = Depends(get_storage_adapter),
+    sec_client: SecEdgarClient = Depends(get_sec_client),
+) -> BatchOnboardingSummaryResponse:
+    """Onboard all confirmed funds in a filing with full Notes/Monikers analysis and per-class TSRs for N-1A filers."""
+    try:
+        profile = await sec_client.lookup_entity(body.cik, category_filter=body.filing_category)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Failed to query SEC EDGAR for CIK {body.cik}: {exc}",
+        ) from exc
+
+    target: SecFilingCandidate | None = None
+    if body.accession_number:
+        target = next((f for f in profile.filings if f.accession_number == body.accession_number), None)
+    elif profile.filings:
+        target = pick_best_filing_candidate(profile.filings, body.filing_category)
+
+    if target is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"No {body.filing_category.value} HTML filings found on SEC EDGAR for CIK {profile.cik}",
+        )
+
+    try:
+        raw_bytes, source_url = await _fetch_or_cached(sec_client, profile.cik, target)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Failed to download SEC filing document: {exc}",
+        ) from exc
+
+    signals = detect_filing_html_signals(raw_bytes)
+    reg_form = (
+        profile.registration_form
+        if profile.registration_form != "UNKNOWN"
+        else signals["inferred_registration_form"]
+    )
+    is_n1a = reg_form == "N-1A" or bool(signals["has_tsr_item1"])
+    build_tsr = body.build_tsr_per_class and is_n1a and target.filing_category == SecFilingCategory.N_CSR
+
+    discovered = discover_filing_funds(
+        raw_bytes,
+        category=target.filing_category,
+        entity_name=profile.entity_name,
+    )
+    valid_indices = (
+        [i for i in dict.fromkeys(body.fund_indices) if 0 <= i < len(discovered)]
+        if body.fund_indices is not None
+        else [f.index for f in discovered]
+    )
+    if not valid_indices:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Select at least one fund to onboard.",
+        )
+
+    results: list[OnboardingSummaryResponse] = []
+    for pos_idx, fund_idx in enumerate(valid_indices):
+        res = await _persist_imported_filing(
+            session=session,
+            storage=storage,
+            principal=principal,
+            cik10=profile.cik,
+            entity_name=profile.entity_name,
+            accession_number=target.accession_number,
+            form_type=target.form_type,
+            filing_category=target.filing_category,
+            filing_date=target.filing_date,
+            report_date=target.report_date,
+            primary_document=target.primary_document,
+            source_url=source_url,
+            raw_bytes=raw_bytes,
+            fund_section_index=fund_idx,
+            build_tsr=build_tsr,
+            discovered=discovered,
+            skip_storage_upload=(pos_idx > 0),
+        )
+        results.append(res)
+
+    return BatchOnboardingSummaryResponse(
+        cik=profile.cik,
+        entity_name=profile.entity_name,
+        accession_number=target.accession_number,
+        form_type=target.form_type,
+        filing_category=target.filing_category,
+        registration_form=reg_form,
+        filing_purpose=describe_filing_purpose(target.form_type, reg_form),
+        is_n1a_filer=is_n1a,
+        total_funds_onboarded=len(results),
+        total_statements=sum(r.statement_count for r in results),
+        total_notes=sum(r.note_count for r in results),
+        total_tsr_documents=sum(len(r.tsr_documents) for r in results),
+        funds=results,
     )
 
 
@@ -569,20 +961,17 @@ async def import_sec_filing(
             ),
         )
 
-    cached = _cache_get(profile.cik, target.accession_number)
-    if cached is not None:
-        raw_bytes, source_url = cached
-    else:
-        try:
-            raw_bytes, source_url = await sec_client.fetch_filing_bytes(
-                profile.cik, target.accession_number, target.primary_document
-            )
-            _cache_put(profile.cik, target.accession_number, raw_bytes, source_url)
-        except Exception as exc:
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail=f"Failed to download SEC filing document: {exc}",
-            ) from exc
+    try:
+        raw_bytes, source_url = await _fetch_or_cached(sec_client, profile.cik, target)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Failed to download SEC filing document: {exc}",
+        ) from exc
+
+    signals = detect_filing_html_signals(raw_bytes)
+    is_n1a = profile.registration_form == "N-1A" or bool(signals["has_tsr_item1"])
+    build_tsr = body.build_tsr_per_class and is_n1a and target.filing_category == SecFilingCategory.N_CSR
 
     return await _persist_imported_filing(
         session=session,
@@ -599,6 +988,7 @@ async def import_sec_filing(
         source_url=source_url,
         raw_bytes=raw_bytes,
         fund_section_index=body.fund_section_index,
+        build_tsr=build_tsr,
     )
 
 
@@ -616,6 +1006,7 @@ async def import_sec_filing_html(
     accession_number: str = Form(...),
     report_date: date | None = Form(default=None),
     fund_section_index: int = Form(0),
+    build_tsr_per_class: bool = Form(True),
     file: UploadFile = File(...),
     principal: AuthenticatedPrincipal = Depends(
         require_roles(UserRole.ADMIN, UserRole.CONTROLLER, UserRole.PREPARER)
@@ -631,6 +1022,9 @@ async def import_sec_filing_html(
     raw_bytes = await file.read()
     if not raw_bytes:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Uploaded file is empty")
+
+    signals = detect_filing_html_signals(raw_bytes)
+    build_tsr = build_tsr_per_class and bool(signals["has_tsr_item1"]) and filing_category == SecFilingCategory.N_CSR
 
     filename = file.filename or "filing.htm"
     return await _persist_imported_filing(
@@ -648,4 +1042,5 @@ async def import_sec_filing_html(
         source_url=f"upload://{filename}",
         raw_bytes=raw_bytes,
         fund_section_index=fund_section_index,
+        build_tsr=build_tsr,
     )

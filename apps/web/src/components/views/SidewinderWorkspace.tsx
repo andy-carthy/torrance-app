@@ -14,9 +14,12 @@ export function SidewinderWorkspace({
 }) {
   const qc = useQueryClient();
   const [selectedDocId, setSelectedDocId] = useState<string | null>(initialDocumentId);
+  const [fundFilter, setFundFilter] = useState<string>("ALL");
+  const [docTypeFilter, setDocTypeFilter] = useState<string>("ALL");
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("notes");
   const [zoom, setZoom] = useState(100);
   const [downloadingPdf, setDownloadingPdf] = useState(false);
+  const [deletingDoc, setDeletingDoc] = useState(false);
 
   // Editable draft state for Notes, Style Library, and Monikers
   const [activeNoteId, setActiveNoteId] = useState<string | null>(null);
@@ -38,11 +41,23 @@ export function SidewinderWorkspace({
     },
   });
 
+  const uniqueFunds = Array.from(
+    new Map(docs.map((d) => [d.fund_id, d.fund_name])).entries()
+  );
+
+  const filteredDocs = docs.filter((d) => {
+    if (fundFilter !== "ALL" && d.fund_id !== fundFilter) return false;
+    if (docTypeFilter !== "ALL" && d.document_type !== docTypeFilter) return false;
+    return true;
+  });
+
   useEffect(() => {
-    if (!selectedDocId && docs.length > 0) {
+    if (filteredDocs.length > 0 && !filteredDocs.some((d) => d.id === selectedDocId)) {
+      setSelectedDocId(filteredDocs[0].id);
+    } else if (!selectedDocId && docs.length > 0) {
       setSelectedDocId(docs[0].id);
     }
-  }, [docs, selectedDocId]);
+  }, [docs, filteredDocs, selectedDocId]);
 
   const { data: workspace } = useQuery({
     queryKey: ["sidewinder-doc", selectedDocId],
@@ -128,6 +143,21 @@ export function SidewinderWorkspace({
     flashSaved("Monikers updated across document");
   };
 
+  const handleDeleteDoc = async () => {
+    if (!selectedDocId) return;
+    setDeletingDoc(true);
+    try {
+      await apiClient.DELETE("/api/v1/sidewinder/documents/{document_id}", {
+        params: { path: { document_id: selectedDocId } },
+      });
+      setSelectedDocId(null);
+      await qc.invalidateQueries({ queryKey: ["sidewinder-docs"] });
+      flashSaved("Document removed");
+    } finally {
+      setDeletingDoc(false);
+    }
+  };
+
   const handleDownloadPdf = async () => {
     if (!selectedDocId || !workspace) return;
     setDownloadingPdf(true);
@@ -200,18 +230,60 @@ export function SidewinderWorkspace({
         style={{
           background: T.cardBg,
           borderBottom: `1px solid ${T.border}`,
-          padding: "10px 20px",
+          padding: "8px 16px",
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
-          gap: 12,
+          gap: 10,
+          flexWrap: "wrap",
           flexShrink: 0,
         }}
       >
-        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-          <span style={{ ...SANS, fontSize: 14, fontWeight: 700, color: T.textPrimary }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+          <span style={{ ...SANS, fontSize: 13.5, fontWeight: 700, color: T.textPrimary }}>
             Sidewinder
           </span>
+          {uniqueFunds.length > 1 && (
+            <select
+              value={fundFilter}
+              onChange={(e) => setFundFilter(e.target.value)}
+              style={{
+                ...SANS,
+                fontSize: 11.5,
+                fontWeight: 600,
+                padding: "5px 8px",
+                borderRadius: 6,
+                border: `1px solid ${T.border}`,
+                background: T.appBg,
+                maxWidth: 210,
+              }}
+            >
+              <option value="ALL">All Funds ({uniqueFunds.length})</option>
+              {uniqueFunds.map(([fid, fname]) => (
+                <option key={fid} value={fid}>
+                  {fname}
+                </option>
+              ))}
+            </select>
+          )}
+          <select
+            value={docTypeFilter}
+            onChange={(e) => setDocTypeFilter(e.target.value)}
+            style={{
+              ...SANS,
+              fontSize: 11.5,
+              fontWeight: 600,
+              padding: "5px 8px",
+              borderRadius: 6,
+              border: `1px solid ${T.border}`,
+              background: T.appBg,
+            }}
+          >
+            <option value="ALL">All Types ({docs.length})</option>
+            <option value="SHAREHOLDER_REPORT">Financial Reports (N-CSR)</option>
+            <option value="TSR">Class TSRs (Rule 30e-1)</option>
+            <option value="PROSPECTUS">Prospectuses</option>
+          </select>
           <select
             value={selectedDocId ?? ""}
             onChange={(e) => setSelectedDocId(e.target.value)}
@@ -219,13 +291,14 @@ export function SidewinderWorkspace({
               ...SANS,
               fontSize: 12,
               fontWeight: 600,
-              padding: "6px 10px",
+              padding: "5px 10px",
               borderRadius: 6,
               border: `1px solid ${T.border}`,
-              minWidth: 300,
+              minWidth: 260,
+              maxWidth: 420,
             }}
           >
-            {docs.map((d) => (
+            {filteredDocs.map((d) => (
               <option key={d.id} value={d.id}>
                 {d.fund_name} — {d.title} ({d.period_label})
               </option>
@@ -239,22 +312,44 @@ export function SidewinderWorkspace({
                 fontWeight: 700,
                 padding: "3px 8px",
                 borderRadius: 4,
-                background: T.aiBg,
-                color: T.aiBase,
-                border: `1px solid ${T.aiBorder}`,
+                background: workspace.document_type === "TSR" ? T.okBg : T.aiBg,
+                color: workspace.document_type === "TSR" ? T.okBase : T.aiBase,
+                border: `1px solid ${workspace.document_type === "TSR" ? T.okBorder : T.aiBorder}`,
+                whiteSpace: "nowrap",
               }}
             >
-              {workspace.document_type}
+              {workspace.document_type === "TSR"
+                ? `TSR${workspace.share_class ? ` · ${workspace.share_class}` : ""}${workspace.ticker ? ` (${workspace.ticker})` : ""}`
+                : workspace.document_type}
             </span>
           )}
         </div>
 
-        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
           {savingMsg && (
             <span style={{ ...SANS, fontSize: 11, fontWeight: 600, color: T.okBase }}>
               ✓ {savingMsg}
             </span>
           )}
+          <button
+            onClick={handleDeleteDoc}
+            disabled={deletingDoc || !selectedDocId}
+            title="Remove this document from Sidewinder"
+            style={{
+              ...SANS,
+              fontSize: 11,
+              fontWeight: 600,
+              padding: "5px 9px",
+              borderRadius: 5,
+              border: `1px solid ${T.border}`,
+              background: "#fff",
+              color: T.errorBase,
+              cursor: deletingDoc ? "wait" : "pointer",
+              whiteSpace: "nowrap",
+            }}
+          >
+            {deletingDoc ? "Removing..." : "Delete"}
+          </button>
           <div
             style={{
               display: "flex",

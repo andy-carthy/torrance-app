@@ -101,14 +101,26 @@ def build_typst_source(
     base_font_pt = _safe_float(style_tokens.get("base_font_pt"), 9.5, 7.5, 13.0)
     page_size = "a4" if style_tokens.get("page_size") == "a4" else "us-letter"
 
+    is_tsr = document_type == "TSR"
     doc_badge = (
-        "STATUTORY PROSPECTUS"
+        "TAILORED SHAREHOLDER REPORT · RULE 30e-1"
+        if is_tsr
+        else "STATUTORY PROSPECTUS"
         if document_type == "PROSPECTUS"
-        else "CERTIFIED SHAREHOLDER REPORT"
+        else "CERTIFIED SHAREHOLDER REPORT · ITEM 7"
         if document_type == "SHAREHOLDER_REPORT"
         else "FINANCIAL STATEMENTS"
     )
     source_tag = f"Source: SEC Form {sec_form}" if sec_form else "Source: Torrance Core"
+    share_class_tag = monikers.get("SHARE_CLASS")
+    ticker_tag = monikers.get("TICKER")
+    tsr_class_line = (
+        f"{share_class_tag} · Ticker: {ticker_tag}"
+        if (share_class_tag and ticker_tag)
+        else share_class_tag
+        if share_class_tag
+        else None
+    )
 
     lines_out: list[str] = [
         f'#set page(paper: "{page_size}", margin: (x: {margin_in}in, y: {margin_in}in),',
@@ -124,14 +136,25 @@ def build_typst_source(
         "  #v(4pt)",
         f'  #text(size: 17pt, weight: "bold", fill: white)[{escape_typst(fund_name)}]',
         "  #v(3pt)",
-        f'  #text(size: 10pt, fill: rgb("#f1f5f9"))[{escape_typst(title)} · {escape_typst(period_label)}]',
+        (
+            f'  #text(size: 10.5pt, weight: "bold", fill: rgb("#ffffff"))[{escape_typst(tsr_class_line)}] #h(8pt) #text(size: 9.5pt, fill: rgb("#e2e8f0"))[· {escape_typst(period_label)}]'
+            if (is_tsr and tsr_class_line)
+            else f'  #text(size: 10pt, fill: rgb("#f1f5f9"))[{escape_typst(title)} · {escape_typst(period_label)}]'
+        ),
         "]",
         "#v(10pt)",
     ]
 
-    # Key Monikers / Highlights Strip
+    # Key Monikers / Highlights Strip (prioritize TSR class metrics for TSR documents)
     if monikers:
-        items = list(monikers.items())[:4]
+        if is_tsr:
+            priority_keys = ["COST_PER_10K", "EXPENSE_RATIO", "NET_ASSETS", "HOLDINGS_COUNT", "TURNOVER_RATE", "TICKER"]
+            ordered = [(k, monikers[k]) for k in priority_keys if k in monikers][:4]
+            items = ordered or list(monikers.items())[:4]
+        else:
+            priority_keys = ["NET_ASSETS", "TOTAL_ASSETS", "NET_INVESTMENT_INCOME", "ADVISORY_FEE_RATE", "PERIOD_END"]
+            ordered = [(k, monikers[k]) for k in priority_keys if k in monikers][:4]
+            items = ordered or list(monikers.items())[:4]
         cols_spec = ", ".join("1fr" for _ in items)
         lines_out.append(f"#grid(columns: ({cols_spec}), gutter: 8pt,")
         for k, v in items:
@@ -145,10 +168,10 @@ def build_typst_source(
         lines_out.append(")")
         lines_out.append("#v(12pt)")
 
-    # Financial Statements / Prospectus Tables
+    # Financial Statements / Prospectus / TSR Tables
     for s_idx, stmt in enumerate(statements):
         if s_idx > 0:
-            lines_out.append("#v(14pt)")
+            lines_out.append("#v(12pt)" if is_tsr else "#v(14pt)")
         lines_out.append(
             f'#block(sticky: true, breakable: false)[#text(size: 11.5pt, weight: "bold", fill: rgb("{primary_color}"))[{escape_typst(stmt.title)}]'
         )
@@ -226,10 +249,14 @@ def build_typst_source(
 
     # Notes Library / Narrative Disclosures
     if notes:
-        if statements:
+        if statements and not is_tsr:
             lines_out.append("#pagebreak(weak: true)")
+        elif statements and is_tsr:
+            lines_out.append("#v(12pt)")
         section_banner = (
-            "Prospectus Disclosures & Fund Information"
+            "Shareholder Information & Commentary"
+            if is_tsr
+            else "Prospectus Disclosures & Fund Information"
             if document_type == "PROSPECTUS"
             else "Notes to Financial Statements"
         )

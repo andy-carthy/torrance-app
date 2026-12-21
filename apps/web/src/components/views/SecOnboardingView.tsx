@@ -1,9 +1,16 @@
 import React, { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { T, MONO, SANS } from "../../theme/tokens";
 import { apiClient, getStoredAccessToken } from "../../lib/api";
 
 type FilingCategory = "N_CSR" | "PROSPECTUS";
+
+interface TsrDocumentRef {
+  document_id: string;
+  class_name: string;
+  ticker?: string | null;
+  title: string;
+}
 
 interface OnboardingResult {
   fund_id: string;
@@ -20,7 +27,31 @@ interface OnboardingResult {
   statement_count: number;
   note_count: number;
   moniker_count: number;
+  tsr_documents: TsrDocumentRef[];
   steps_completed: string[];
+}
+
+interface BatchOnboardingResult {
+  cik: string;
+  entity_name: string;
+  accession_number: string;
+  form_type: string;
+  filing_category: FilingCategory;
+  registration_form: string;
+  filing_purpose: string;
+  is_n1a_filer: boolean;
+  total_funds_onboarded: number;
+  total_statements: number;
+  total_notes: number;
+  total_tsr_documents: number;
+  funds: OnboardingResult[];
+}
+
+interface DiscoveredShareClass {
+  class_name: string;
+  ticker?: string | null;
+  cost_per_10k?: string | null;
+  expense_ratio?: string | null;
 }
 
 interface DiscoveredFund {
@@ -29,6 +60,7 @@ interface DiscoveredFund {
   detected_statements: string[];
   has_notes: boolean;
   is_combined_trust: boolean;
+  share_classes: DiscoveredShareClass[];
 }
 
 interface InspectResult {
@@ -37,6 +69,11 @@ interface InspectResult {
   accession_number: string;
   form_type: string;
   filing_category: FilingCategory;
+  registration_form: string;
+  filing_purpose: string;
+  is_n1a_filer: boolean;
+  will_build_tsr: boolean;
+  total_tsr_classes: number;
   raw_size_bytes: number;
   funds: DiscoveredFund[];
 }
@@ -46,19 +83,24 @@ export function SecOnboardingView({
 }: {
   onOpenSidewinder: (documentId: string) => void;
 }) {
+  const qc = useQueryClient();
   const [mode, setMode] = useState<"sec" | "upload">("sec");
-  const [cikInput, setCikInput] = useState("0000036405");
+  const [cikInput, setCikInput] = useState("0000842790");
   const [categoryFilter, setCategoryFilter] = useState<"ALL" | FilingCategory>("ALL");
   const [lookupResult, setLookupResult] = useState<any | null>(null);
   const [lookupLoading, setLookupLoading] = useState(false);
   const [lookupError, setLookupError] = useState<string | null>(null);
 
-  const [inspectingAcc, setInspectingAcc] = useState<string | null>(null);
+  // Confirmation step state
+  const [inspectingKey, setInspectingKey] = useState<string | null>(null);
   const [inspectResult, setInspectResult] = useState<InspectResult | null>(null);
+  const [selectedFundIndices, setSelectedFundIndices] = useState<number[]>([]);
+  const [buildTsrPerClass, setBuildTsrPerClass] = useState(true);
 
-  const [importingAcc, setImportingAcc] = useState<string | null>(null);
+  const [confirmingBatch, setConfirmingBatch] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
-  const [summary, setSummary] = useState<OnboardingResult | null>(null);
+  const [batchSummary, setBatchSummary] = useState<BatchOnboardingResult | null>(null);
+  const [singleSummary, setSingleSummary] = useState<OnboardingResult | null>(null);
 
   // Upload fallback state
   const [uploadCik, setUploadCik] = useState("0000999001");
@@ -84,6 +126,7 @@ export function SecOnboardingView({
     setLookupError(null);
     setImportError(null);
     setInspectResult(null);
+    setSelectedFundIndices([]);
     try {
       const { data, error } = await apiClient.GET("/api/v1/onboarding/sec/lookup", {
         params: {
@@ -110,19 +153,22 @@ export function SecOnboardingView({
     }
   };
 
-  const handleInspectFiling = async (
+  const handleAnalyzeFiling = async (
     cik: string,
     filingCategory: FilingCategory,
-    accessionNumber: string
+    accessionNumber?: string
   ) => {
-    setInspectingAcc(accessionNumber);
+    const busyKey = accessionNumber || filingCategory;
+    setInspectingKey(busyKey);
     setImportError(null);
+    setBatchSummary(null);
+    setSingleSummary(null);
     try {
       const { data, error } = await apiClient.GET("/api/v1/onboarding/sec/inspect", {
         params: {
           query: {
             cik,
-            accession_number: accessionNumber,
+            accession_number: accessionNumber ?? undefined,
             category: filingCategory,
           },
         },
@@ -131,50 +177,59 @@ export function SecOnboardingView({
         setImportError(
           typeof error === "object" && error && "detail" in error
             ? String((error as any).detail)
-            : "Failed to inspect SEC filing structure."
+            : "Failed to analyze SEC filing structure."
         );
       } else {
-        setInspectResult(data as InspectResult);
+        const res = data as InspectResult;
+        setInspectResult(res);
+        // Default to ALL discovered funds selected so user can confirm all or remove individual funds
+        setSelectedFundIndices(res.funds.map((f) => f.index));
+        setBuildTsrPerClass(res.will_build_tsr);
       }
     } catch (err: any) {
-      setImportError(err?.message || "Unexpected error inspecting SEC filing.");
+      setImportError(err?.message || "Unexpected error analyzing SEC filing.");
     } finally {
-      setInspectingAcc(null);
+      setInspectingKey(null);
     }
   };
 
-  const handleImportFiling = async (
-    cik: string,
-    filingCategory: FilingCategory,
-    accessionNumber?: string,
-    fundSectionIndex: number = 0
-  ) => {
-    const busyKey = accessionNumber ? `${accessionNumber}:${fundSectionIndex}` : filingCategory;
-    setImportingAcc(busyKey);
+  const toggleFundIndex = (idx: number) => {
+    setSelectedFundIndices((prev) =>
+      prev.includes(idx) ? prev.filter((i) => i !== idx) : [...prev, idx].sort((a, b) => a - b)
+    );
+  };
+
+  const handleConfirmBatchImport = async () => {
+    if (!inspectResult || selectedFundIndices.length === 0) return;
+    setConfirmingBatch(true);
     setImportError(null);
-    setSummary(null);
+    setBatchSummary(null);
+    setSingleSummary(null);
     try {
-      const { data, error } = await apiClient.POST("/api/v1/onboarding/sec/import", {
+      const { data, error } = await apiClient.POST("/api/v1/onboarding/sec/import-batch", {
         body: {
-          cik,
-          filing_category: filingCategory,
-          accession_number: accessionNumber ?? null,
-          fund_section_index: fundSectionIndex,
+          cik: inspectResult.cik,
+          filing_category: inspectResult.filing_category,
+          accession_number: inspectResult.accession_number,
+          fund_indices: selectedFundIndices,
+          build_tsr_per_class: buildTsrPerClass,
         },
       });
       if (error || !data) {
         setImportError(
           typeof error === "object" && error && "detail" in error
             ? String((error as any).detail)
-            : "Failed to import SEC filing."
+            : "Failed to onboard selected funds."
         );
       } else {
-        setSummary(data as OnboardingResult);
+        setBatchSummary(data as BatchOnboardingResult);
+        setInspectResult(null);
+        await qc.invalidateQueries({ queryKey: ["sidewinder-docs"] });
       }
     } catch (err: any) {
-      setImportError(err?.message || "Unexpected error during SEC import.");
+      setImportError(err?.message || "Unexpected error during batch onboarding.");
     } finally {
-      setImportingAcc(null);
+      setConfirmingBatch(false);
     }
   };
 
@@ -183,7 +238,8 @@ export function SecOnboardingView({
     if (!uploadFile) return;
     setUploading(true);
     setImportError(null);
-    setSummary(null);
+    setBatchSummary(null);
+    setSingleSummary(null);
     try {
       const fd = new FormData();
       fd.append("cik", uploadCik);
@@ -204,7 +260,8 @@ export function SecOnboardingView({
       if (!resp.ok) {
         setImportError(json?.detail || "Upload import failed.");
       } else {
-        setSummary(json as OnboardingResult);
+        setSingleSummary(json as OnboardingResult);
+        await qc.invalidateQueries({ queryKey: ["sidewinder-docs"] });
       }
     } catch (err: any) {
       setImportError(err?.message || "Failed to upload filing HTML.");
@@ -213,8 +270,14 @@ export function SecOnboardingView({
     }
   };
 
+  const selectedTsrCount = inspectResult
+    ? inspectResult.funds
+        .filter((f) => selectedFundIndices.includes(f.index))
+        .reduce((acc, f) => acc + f.share_classes.length, 0)
+    : 0;
+
   return (
-    <div style={{ padding: "24px 32px", maxWidth: 1180, margin: "0 auto" }}>
+    <div style={{ padding: "24px 32px", maxWidth: 1220, margin: "0 auto" }}>
       <div
         style={{
           display: "flex",
@@ -230,8 +293,8 @@ export function SecOnboardingView({
             Automated Fund Onboarding
           </div>
           <div style={{ ...SANS, fontSize: 13, color: T.textMuted, marginTop: 3 }}>
-            Pull an N-CSR Shareholder Report or Statutory Prospectus directly from SEC EDGAR to
-            auto-build statements, Notes Library, Style Library, and Sidewinder pages.
+            Detect filing type & all funds in an SEC N-CSR or Prospectus, confirm which funds to
+            onboard, analyze Notes & monikers for every fund, and build per-class TSRs for N-1A filers.
           </div>
         </div>
 
@@ -280,8 +343,167 @@ export function SecOnboardingView({
         </div>
       </div>
 
-      {/* Onboarding Result Banner */}
-      {summary && (
+      {/* Batch Onboarding Completed Summary */}
+      {batchSummary && (
+        <div
+          className="fade-in"
+          style={{
+            background: T.okBg,
+            border: `1px solid ${T.okBorder}`,
+            borderRadius: 10,
+            padding: "18px 22px",
+            marginBottom: 20,
+          }}
+        >
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              gap: 16,
+              flexWrap: "wrap",
+              marginBottom: 14,
+            }}
+          >
+            <div>
+              <div style={{ ...SANS, fontSize: 15, fontWeight: 700, color: T.okBase }}>
+                ✓ Onboarded {batchSummary.total_funds_onboarded}{" "}
+                {batchSummary.total_funds_onboarded === 1 ? "Fund" : "Funds"} from{" "}
+                {batchSummary.entity_name} ({batchSummary.form_type})
+              </div>
+              <div style={{ ...SANS, fontSize: 12, color: T.textPrimary, marginTop: 4 }}>
+                {batchSummary.filing_purpose} ·{" "}
+                <strong>{batchSummary.total_statements}</strong> GAAP statements ·{" "}
+                <strong>{batchSummary.total_notes}</strong> Notes analyzed with monikers ·{" "}
+                <strong>{batchSummary.total_tsr_documents}</strong> Share-Class TSRs built
+              </div>
+            </div>
+            {batchSummary.funds[0] && (
+              <button
+                onClick={() => onOpenSidewinder(batchSummary.funds[0].document_id)}
+                className="glow-btn"
+                style={{
+                  ...SANS,
+                  fontSize: 13,
+                  fontWeight: 700,
+                  padding: "10px 18px",
+                  borderRadius: 7,
+                  border: "none",
+                  background: T.actionBase,
+                  color: "#fff",
+                  cursor: "pointer",
+                }}
+              >
+                Open in Sidewinder →
+              </button>
+            )}
+          </div>
+
+          <div
+            style={{
+              background: "#fff",
+              border: `1px solid ${T.okBorder}`,
+              borderRadius: 8,
+              overflow: "hidden",
+            }}
+          >
+            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
+              <thead>
+                <tr style={{ background: T.appBg, borderBottom: `1px solid ${T.border}` }}>
+                  {["Fund", "GAAP Statements", "Notes & Monikers", "Class TSRs (Rule 30e-1)", ""].map(
+                    (h) => (
+                      <th
+                        key={h}
+                        style={{
+                          ...SANS,
+                          fontSize: 10,
+                          fontWeight: 700,
+                          color: T.textMuted,
+                          textTransform: "uppercase",
+                          padding: "8px 12px",
+                          textAlign: "left",
+                        }}
+                      >
+                        {h}
+                      </th>
+                    )
+                  )}
+                </tr>
+              </thead>
+              <tbody>
+                {batchSummary.funds.map((f) => (
+                  <tr key={f.fund_id} style={{ borderBottom: `1px solid ${T.border}` }}>
+                    <td style={{ padding: "10px 12px" }}>
+                      <div style={{ ...SANS, fontWeight: 700, color: T.textPrimary }}>
+                        {f.fund_name}
+                      </div>
+                      <div style={{ ...MONO, fontSize: 10, color: T.textMuted }}>
+                        {f.fund_code} · {f.lifecycle_status}
+                      </div>
+                    </td>
+                    <td style={{ ...MONO, padding: "10px 12px", fontWeight: 600 }}>
+                      {f.statement_count}
+                    </td>
+                    <td style={{ ...MONO, padding: "10px 12px" }}>
+                      {f.note_count} notes · {f.moniker_count} monikers
+                    </td>
+                    <td style={{ padding: "10px 12px" }}>
+                      {f.tsr_documents.length > 0 ? (
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
+                          {f.tsr_documents.map((t) => (
+                            <button
+                              key={t.document_id}
+                              onClick={() => onOpenSidewinder(t.document_id)}
+                              title={`Open ${t.title} in Sidewinder`}
+                              style={{
+                                ...MONO,
+                                fontSize: 10,
+                                fontWeight: 700,
+                                padding: "3px 7px",
+                                borderRadius: 4,
+                                background: T.aiBg,
+                                color: T.aiBase,
+                                border: `1px solid ${T.aiBorder}`,
+                                cursor: "pointer",
+                              }}
+                            >
+                              {t.class_name}
+                              {t.ticker ? ` (${t.ticker})` : ""} ↗
+                            </button>
+                          ))}
+                        </div>
+                      ) : (
+                        <span style={{ ...SANS, fontSize: 11, color: T.textMuted }}>—</span>
+                      )}
+                    </td>
+                    <td style={{ padding: "10px 12px", textAlign: "right", whiteSpace: "nowrap" }}>
+                      <button
+                        onClick={() => onOpenSidewinder(f.document_id)}
+                        style={{
+                          ...SANS,
+                          fontSize: 11,
+                          fontWeight: 700,
+                          padding: "6px 10px",
+                          borderRadius: 5,
+                          border: "none",
+                          background: T.actionBase,
+                          color: "#fff",
+                          cursor: "pointer",
+                        }}
+                      >
+                        Financial Report →
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* Single Upload Result Banner */}
+      {singleSummary && (
         <div
           className="fade-in"
           style={{
@@ -303,17 +525,16 @@ export function SecOnboardingView({
           >
             <div>
               <div style={{ ...SANS, fontSize: 15, fontWeight: 700, color: T.okBase }}>
-                ✓ Imported {summary.fund_name} ({summary.form_type})
+                ✓ Imported {singleSummary.fund_name} ({singleSummary.form_type})
               </div>
               <div style={{ ...SANS, fontSize: 12, color: T.textPrimary, marginTop: 4 }}>
-                Fund <strong>{summary.fund_code}</strong> is now in{" "}
-                <span style={{ ...MONO, fontWeight: 700 }}>{summary.lifecycle_status}</span> ·{" "}
-                {summary.statement_count} statements · {summary.note_count} notes ·{" "}
-                {summary.moniker_count} dynamic monikers
+                Fund <strong>{singleSummary.fund_code}</strong> · {singleSummary.statement_count}{" "}
+                statements · {singleSummary.note_count} notes · {singleSummary.moniker_count}{" "}
+                monikers · {singleSummary.tsr_documents.length} TSRs
               </div>
             </div>
             <button
-              onClick={() => onOpenSidewinder(summary.document_id)}
+              onClick={() => onOpenSidewinder(singleSummary.document_id)}
               className="glow-btn"
               style={{
                 ...SANS,
@@ -329,32 +550,6 @@ export function SecOnboardingView({
             >
               View in Sidewinder →
             </button>
-          </div>
-          <div
-            style={{
-              display: "grid",
-              gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))",
-              gap: 8,
-              marginTop: 14,
-            }}
-          >
-            {summary.steps_completed.map((step, i) => (
-              <div
-                key={i}
-                style={{
-                  ...SANS,
-                  fontSize: 11,
-                  color: T.textPrimary,
-                  background: "#fff",
-                  border: `1px solid ${T.okBorder}`,
-                  borderRadius: 6,
-                  padding: "6px 10px",
-                }}
-              >
-                <span style={{ color: T.okBase, fontWeight: 700, marginRight: 6 }}>✓</span>
-                {step}
-              </div>
-            ))}
           </div>
         </div>
       )}
@@ -394,7 +589,7 @@ export function SecOnboardingView({
                 value={cikInput}
                 onChange={(e) => setCikInput(e.target.value)}
                 onKeyDown={(e) => e.key === "Enter" && handleLookup()}
-                placeholder="Enter SEC CIK (e.g. 0000036405)"
+                placeholder="Enter SEC CIK (e.g. 0000842790)"
                 style={{
                   ...MONO,
                   flex: "1 1 240px",
@@ -512,18 +707,38 @@ export function SecOnboardingView({
                 }}
               >
                 <div>
-                  <div style={{ ...SANS, fontSize: 16, fontWeight: 700 }}>
-                    {lookupResult.entity_name}
+                  <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                    <span style={{ ...SANS, fontSize: 16, fontWeight: 700 }}>
+                      {lookupResult.entity_name}
+                    </span>
+                    {lookupResult.registration_form &&
+                      lookupResult.registration_form !== "UNKNOWN" && (
+                        <span
+                          style={{
+                            ...MONO,
+                            fontSize: 10,
+                            fontWeight: 700,
+                            padding: "2px 8px",
+                            borderRadius: 4,
+                            background: "rgba(99,102,241,0.28)",
+                            border: "1px solid rgba(165,180,252,0.5)",
+                            color: "#e0e7ff",
+                          }}
+                        >
+                          FORM {lookupResult.registration_form} FILER
+                        </span>
+                      )}
                   </div>
-                  <div style={{ ...MONO, fontSize: 11, color: "#94a3b8", marginTop: 2 }}>
-                    CIK {lookupResult.cik} · {lookupResult.sic_description}
+                  <div style={{ ...MONO, fontSize: 11, color: "#94a3b8", marginTop: 3 }}>
+                    CIK {lookupResult.cik}
+                    {lookupResult.sic_description ? ` · ${lookupResult.sic_description}` : ""}
                     {lookupResult.fiscal_year_end ? ` · FYE ${lookupResult.fiscal_year_end}` : ""}
                   </div>
                 </div>
                 <div style={{ display: "flex", gap: 8 }}>
                   <button
-                    disabled={!!importingAcc}
-                    onClick={() => handleImportFiling(lookupResult.cik, "N_CSR")}
+                    disabled={!!inspectingKey || confirmingBatch}
+                    onClick={() => handleAnalyzeFiling(lookupResult.cik, "N_CSR")}
                     style={{
                       ...SANS,
                       fontSize: 12,
@@ -533,14 +748,16 @@ export function SecOnboardingView({
                       border: "none",
                       background: T.actionBase,
                       color: "#fff",
-                      cursor: importingAcc ? "wait" : "pointer",
+                      cursor: inspectingKey ? "wait" : "pointer",
                     }}
                   >
-                    {importingAcc === "N_CSR" ? "Importing N-CSR..." : "Import Latest N-CSR"}
+                    {inspectingKey === "N_CSR"
+                      ? "Analyzing Latest N-CSR..."
+                      : "Analyze & Onboard Latest N-CSR"}
                   </button>
                   <button
-                    disabled={!!importingAcc}
-                    onClick={() => handleImportFiling(lookupResult.cik, "PROSPECTUS")}
+                    disabled={!!inspectingKey || confirmingBatch}
+                    onClick={() => handleAnalyzeFiling(lookupResult.cik, "PROSPECTUS")}
                     style={{
                       ...SANS,
                       fontSize: 12,
@@ -550,168 +767,334 @@ export function SecOnboardingView({
                       border: "1px solid rgba(255,255,255,0.25)",
                       background: "rgba(255,255,255,0.1)",
                       color: "#fff",
-                      cursor: importingAcc ? "wait" : "pointer",
+                      cursor: inspectingKey ? "wait" : "pointer",
                     }}
                   >
-                    {importingAcc === "PROSPECTUS"
-                      ? "Importing Prospectus..."
-                      : "Import Latest Prospectus"}
+                    {inspectingKey === "PROSPECTUS"
+                      ? "Analyzing Prospectus..."
+                      : "Analyze Latest Prospectus"}
                   </button>
                 </div>
               </div>
 
+              {/* STEP 2: Confirmation & Fund Selection Panel */}
               {inspectResult && inspectResult.cik === lookupResult.cik && (
                 <div
                   className="fade-in"
                   style={{
-                    padding: "16px 20px",
-                    background: T.appBg,
-                    borderBottom: `1px solid ${T.border}`,
+                    padding: "20px 22px",
+                    background: "#f8fafc",
+                    borderBottom: `2px solid ${T.actionBase}`,
                   }}
                 >
                   <div
                     style={{
                       display: "flex",
                       justifyContent: "space-between",
-                      alignItems: "center",
-                      marginBottom: 12,
+                      alignItems: "flex-start",
                       flexWrap: "wrap",
-                      gap: 8,
+                      gap: 12,
+                      marginBottom: 14,
                     }}
                   >
                     <div>
-                      <div style={{ ...SANS, fontSize: 13, fontWeight: 700, color: T.textPrimary }}>
-                        Discovered {inspectResult.funds.length}{" "}
-                        {inspectResult.funds.length === 1 ? "Fund Section" : "Funds / Series"} in{" "}
-                        {inspectResult.form_type} ({inspectResult.accession_number})
+                      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                        <span
+                          style={{
+                            ...MONO,
+                            fontSize: 10,
+                            fontWeight: 700,
+                            padding: "3px 8px",
+                            borderRadius: 4,
+                            background: T.actionBase,
+                            color: "#fff",
+                          }}
+                        >
+                          CONFIRM ONBOARDING
+                        </span>
+                        <span style={{ ...SANS, fontSize: 14, fontWeight: 700, color: T.textPrimary }}>
+                          {inspectResult.filing_purpose}
+                        </span>
                       </div>
-                      <div style={{ ...MONO, fontSize: 11, color: T.textMuted, marginTop: 2 }}>
-                        Full filing size: {(inspectResult.raw_size_bytes / (1024 * 1024)).toFixed(2)} MB ·
-                        Item 7 GAAP statements & structured Notes indexed without truncation
+                      <div style={{ ...MONO, fontSize: 11, color: T.textMuted, marginTop: 4 }}>
+                        Accession {inspectResult.accession_number} ·{" "}
+                        {(inspectResult.raw_size_bytes / (1024 * 1024)).toFixed(2)} MB ·{" "}
+                        <strong>{inspectResult.funds.length}</strong>{" "}
+                        {inspectResult.funds.length === 1 ? "fund" : "funds"} detected
+                        {inspectResult.total_tsr_classes > 0
+                          ? ` · ${inspectResult.total_tsr_classes} share-class TSRs detected in Item 1`
+                          : ""}
                       </div>
                     </div>
-                    <button
-                      onClick={() => setInspectResult(null)}
-                      style={{
-                        ...SANS,
-                        fontSize: 11,
-                        fontWeight: 600,
-                        padding: "4px 10px",
-                        borderRadius: 5,
-                        border: `1px solid ${T.border}`,
-                        background: "#fff",
-                        color: T.textMuted,
-                        cursor: "pointer",
-                      }}
-                    >
-                      Close
-                    </button>
+
+                    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                      <button
+                        onClick={() =>
+                          setSelectedFundIndices(inspectResult.funds.map((f) => f.index))
+                        }
+                        style={{
+                          ...SANS,
+                          fontSize: 11,
+                          fontWeight: 600,
+                          padding: "5px 10px",
+                          borderRadius: 5,
+                          border: `1px solid ${T.border}`,
+                          background: "#fff",
+                          color: T.textPrimary,
+                          cursor: "pointer",
+                        }}
+                      >
+                        Select All ({inspectResult.funds.length})
+                      </button>
+                      <button
+                        onClick={() => setSelectedFundIndices([])}
+                        style={{
+                          ...SANS,
+                          fontSize: 11,
+                          fontWeight: 600,
+                          padding: "5px 10px",
+                          borderRadius: 5,
+                          border: `1px solid ${T.border}`,
+                          background: "#fff",
+                          color: T.textMuted,
+                          cursor: "pointer",
+                        }}
+                      >
+                        Clear All
+                      </button>
+                      <button
+                        onClick={() => setInspectResult(null)}
+                        style={{
+                          ...SANS,
+                          fontSize: 11,
+                          fontWeight: 600,
+                          padding: "5px 10px",
+                          borderRadius: 5,
+                          border: `1px solid ${T.border}`,
+                          background: "#fff",
+                          color: T.textMuted,
+                          cursor: "pointer",
+                        }}
+                      >
+                        Cancel
+                      </button>
+                    </div>
                   </div>
-                  <div
-                    style={{
-                      display: "grid",
-                      gridTemplateColumns: "repeat(auto-fill, minmax(290px, 1fr))",
-                      gap: 10,
-                    }}
-                  >
+
+                  {/* Detected Funds Checklist */}
+                  <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 16 }}>
                     {inspectResult.funds.map((fundItem) => {
-                      const key = `${inspectResult.accession_number}:${fundItem.index}`;
-                      const busy = importingAcc === key;
+                      const isSelected = selectedFundIndices.includes(fundItem.index);
                       return (
                         <div
                           key={fundItem.index}
                           style={{
-                            background: "#fff",
-                            border: `1px solid ${T.border}`,
+                            background: isSelected ? "#fff" : "#f1f5f9",
+                            border: `1px solid ${isSelected ? T.actionBase : T.border}`,
                             borderRadius: 8,
                             padding: "12px 14px",
+                            opacity: isSelected ? 1 : 0.62,
                             display: "flex",
-                            flexDirection: "column",
                             justifyContent: "space-between",
-                            gap: 10,
+                            alignItems: "flex-start",
+                            gap: 12,
                           }}
                         >
-                          <div>
-                            <div
-                              style={{
-                                ...SANS,
-                                fontSize: 13,
-                                fontWeight: 700,
-                                color: T.textPrimary,
-                              }}
-                            >
-                              {fundItem.fund_name}
-                            </div>
-                            <div
-                              style={{
-                                display: "flex",
-                                flexWrap: "wrap",
-                                gap: 4,
-                                marginTop: 6,
-                              }}
-                            >
-                              {fundItem.detected_statements.map((st) => (
-                                <span
-                                  key={st}
+                          <div style={{ display: "flex", alignItems: "flex-start", gap: 10, flex: 1 }}>
+                            <input
+                              type="checkbox"
+                              checked={isSelected}
+                              onChange={() => toggleFundIndex(fundItem.index)}
+                              style={{ marginTop: 3, cursor: "pointer", width: 15, height: 15 }}
+                            />
+                            <div style={{ flex: 1 }}>
+                              <div
+                                style={{
+                                  ...SANS,
+                                  fontSize: 13,
+                                  fontWeight: 700,
+                                  color: T.textPrimary,
+                                }}
+                              >
+                                {fundItem.fund_name}
+                              </div>
+                              <div
+                                style={{
+                                  display: "flex",
+                                  flexWrap: "wrap",
+                                  gap: 4,
+                                  marginTop: 5,
+                                }}
+                              >
+                                {fundItem.detected_statements.map((st) => (
+                                  <span
+                                    key={st}
+                                    style={{
+                                      ...MONO,
+                                      fontSize: 9.5,
+                                      fontWeight: 700,
+                                      padding: "2px 6px",
+                                      borderRadius: 4,
+                                      background: T.okBg,
+                                      color: T.okBase,
+                                      border: `1px solid ${T.okBorder}`,
+                                    }}
+                                  >
+                                    {st === "FINANCIAL_HIGHLIGHTS" ? "FIN. HIGHLIGHTS" : st}
+                                  </span>
+                                ))}
+                                {fundItem.has_notes && (
+                                  <span
+                                    style={{
+                                      ...MONO,
+                                      fontSize: 9.5,
+                                      fontWeight: 700,
+                                      padding: "2px 6px",
+                                      borderRadius: 4,
+                                      background: "#fef3c7",
+                                      color: "#92400e",
+                                      border: "1px solid #fcd34d",
+                                    }}
+                                  >
+                                    NOTES + MONIKERS
+                                  </span>
+                                )}
+                              </div>
+
+                              {fundItem.share_classes.length > 0 && (
+                                <div
                                   style={{
-                                    ...MONO,
-                                    fontSize: 9.5,
-                                    fontWeight: 700,
-                                    padding: "2px 6px",
-                                    borderRadius: 4,
-                                    background: T.okBg,
-                                    color: T.okBase,
-                                    border: `1px solid ${T.okBorder}`,
+                                    display: "flex",
+                                    flexWrap: "wrap",
+                                    alignItems: "center",
+                                    gap: 5,
+                                    marginTop: 7,
                                   }}
                                 >
-                                  {st === "FINANCIAL_HIGHLIGHTS" ? "FIN. HIGHLIGHTS" : st}
-                                </span>
-                              ))}
-                              {fundItem.has_notes && (
-                                <span
-                                  style={{
-                                    ...MONO,
-                                    fontSize: 9.5,
-                                    fontWeight: 700,
-                                    padding: "2px 6px",
-                                    borderRadius: 4,
-                                    background: T.aiBg,
-                                    color: T.aiBase,
-                                    border: `1px solid ${T.aiBorder}`,
-                                  }}
-                                >
-                                  NOTES
-                                </span>
+                                  <span
+                                    style={{
+                                      ...SANS,
+                                      fontSize: 10.5,
+                                      fontWeight: 700,
+                                      color: T.textMuted,
+                                    }}
+                                  >
+                                    TSR Classes ({fundItem.share_classes.length}):
+                                  </span>
+                                  {fundItem.share_classes.map((sc, ci) => (
+                                    <span
+                                      key={ci}
+                                      style={{
+                                        ...MONO,
+                                        fontSize: 9.5,
+                                        fontWeight: 600,
+                                        padding: "2px 7px",
+                                        borderRadius: 4,
+                                        background: T.aiBg,
+                                        color: T.aiBase,
+                                        border: `1px solid ${T.aiBorder}`,
+                                      }}
+                                    >
+                                      {sc.class_name}
+                                      {sc.ticker ? ` · ${sc.ticker}` : ""}
+                                      {sc.expense_ratio ? ` (${sc.expense_ratio})` : ""}
+                                    </span>
+                                  ))}
+                                </div>
                               )}
                             </div>
                           </div>
+
                           <button
-                            disabled={!!importingAcc}
-                            onClick={() =>
-                              handleImportFiling(
-                                inspectResult.cik,
-                                inspectResult.filing_category,
-                                inspectResult.accession_number,
-                                fundItem.index
-                              )
-                            }
+                            onClick={() => toggleFundIndex(fundItem.index)}
                             style={{
                               ...SANS,
-                              fontSize: 11.5,
-                              fontWeight: 700,
-                              padding: "7px 12px",
-                              borderRadius: 6,
-                              border: "none",
-                              background: busy ? T.textMuted : T.actionBase,
-                              color: "#fff",
-                              cursor: importingAcc ? "wait" : "pointer",
+                              fontSize: 11,
+                              fontWeight: 600,
+                              padding: "4px 10px",
+                              borderRadius: 5,
+                              border: `1px solid ${T.border}`,
+                              background: "#fff",
+                              color: isSelected ? T.errorBase : T.actionBase,
+                              cursor: "pointer",
+                              whiteSpace: "nowrap",
                             }}
                           >
-                            {busy ? "Harvesting Fund..." : "Harvest This Fund →"}
+                            {isSelected ? "Remove" : "Include"}
                           </button>
                         </div>
                       );
                     })}
+                  </div>
+
+                  {/* Confirmation Action Bar */}
+                  <div
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      flexWrap: "wrap",
+                      gap: 12,
+                      paddingTop: 12,
+                      borderTop: `1px solid ${T.border}`,
+                    }}
+                  >
+                    <label
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 8,
+                        ...SANS,
+                        fontSize: 12,
+                        color: T.textPrimary,
+                        fontWeight: 600,
+                        cursor: inspectResult.will_build_tsr ? "pointer" : "default",
+                        opacity: inspectResult.will_build_tsr ? 1 : 0.65,
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={buildTsrPerClass && inspectResult.will_build_tsr}
+                        disabled={!inspectResult.will_build_tsr}
+                        onChange={(e) => setBuildTsrPerClass(e.target.checked)}
+                      />
+                      {inspectResult.will_build_tsr
+                        ? `Build Tailored Shareholder Report (TSR) for each share class (${selectedTsrCount} TSRs)`
+                        : "Per-class TSR generation applies to Form N-1A N-CSR filings with Item 1 TSRs"}
+                    </label>
+
+                    <button
+                      disabled={confirmingBatch || selectedFundIndices.length === 0}
+                      onClick={handleConfirmBatchImport}
+                      className="glow-btn"
+                      style={{
+                        ...SANS,
+                        fontSize: 13,
+                        fontWeight: 700,
+                        padding: "10px 20px",
+                        borderRadius: 7,
+                        border: "none",
+                        background:
+                          selectedFundIndices.length === 0 || confirmingBatch
+                            ? T.textMuted
+                            : T.actionBase,
+                        color: "#fff",
+                        cursor:
+                          selectedFundIndices.length === 0 || confirmingBatch
+                            ? "not-allowed"
+                            : "pointer",
+                      }}
+                    >
+                      {confirmingBatch
+                        ? `Onboarding ${selectedFundIndices.length} Funds & Analyzing Notes...`
+                        : `Confirm & Onboard ${selectedFundIndices.length} ${
+                            selectedFundIndices.length === 1 ? "Fund" : "Funds"
+                          }${
+                            buildTsrPerClass && selectedTsrCount > 0
+                              ? ` (+ ${selectedTsrCount} Class TSRs)`
+                              : ""
+                          } →`}
+                    </button>
                   </div>
                 </div>
               )}
@@ -743,8 +1126,7 @@ export function SecOnboardingView({
                   <tbody>
                     {lookupResult.filings.map((f: any) => {
                       const isPros = f.filing_category === "PROSPECTUS";
-                      const busy = importingAcc === `${f.accession_number}:0`;
-                      const inspecting = inspectingAcc === f.accession_number;
+                      const scanning = inspectingKey === f.accession_number;
                       return (
                         <tr
                           key={f.accession_number}
@@ -799,40 +1181,13 @@ export function SecOnboardingView({
                             </a>
                           </td>
                           <td style={{ padding: "10px 14px", textAlign: "right", whiteSpace: "nowrap" }}>
-                            {!isPros && (
-                              <button
-                                disabled={!!inspectingAcc || !!importingAcc}
-                                onClick={() =>
-                                  handleInspectFiling(
-                                    lookupResult.cik,
-                                    f.filing_category,
-                                    f.accession_number
-                                  )
-                                }
-                                style={{
-                                  ...SANS,
-                                  fontSize: 11,
-                                  fontWeight: 600,
-                                  padding: "6px 10px",
-                                  borderRadius: 5,
-                                  border: `1px solid ${T.border}`,
-                                  background: "#fff",
-                                  color: T.textPrimary,
-                                  cursor: inspectingAcc ? "wait" : "pointer",
-                                  marginRight: 6,
-                                }}
-                              >
-                                {inspecting ? "Scanning..." : "Inspect Funds"}
-                              </button>
-                            )}
                             <button
-                              disabled={!!importingAcc}
+                              disabled={!!inspectingKey || confirmingBatch}
                               onClick={() =>
-                                handleImportFiling(
+                                handleAnalyzeFiling(
                                   lookupResult.cik,
                                   f.filing_category,
-                                  f.accession_number,
-                                  0
+                                  f.accession_number
                                 )
                               }
                               style={{
@@ -842,12 +1197,12 @@ export function SecOnboardingView({
                                 padding: "6px 12px",
                                 borderRadius: 5,
                                 border: "none",
-                                background: busy ? T.textMuted : T.actionBase,
+                                background: scanning ? T.textMuted : T.actionBase,
                                 color: "#fff",
-                                cursor: importingAcc ? "wait" : "pointer",
+                                cursor: inspectingKey ? "wait" : "pointer",
                               }}
                             >
-                              {busy ? "Importing..." : "Import →"}
+                              {scanning ? "Scanning Filing..." : "Analyze & Onboard →"}
                             </button>
                           </td>
                         </tr>

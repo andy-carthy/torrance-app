@@ -40,7 +40,12 @@ NOTES_HEADING_TAG_RE = re.compile(
     r"(notes\s+to\s+(?:consolidated\s+|condensed\s+|semi-annual\s+)?financial\s+statements)\s*</",
     re.IGNORECASE,
 )
-SHORT_MARKER_RE = re.compile(r"^(?:Note\s+[A-Z0-9]{1,3}\.?|[A-Z]\.|\d{1,2}\.)$")
+SHORT_MARKER_RE = re.compile(
+    r"^(?:NOTE\s+[A-Z0-9]{1,3}\s*[—–\-.:]?|[A-Z]\.|\d{1,2}\.)$", re.IGNORECASE
+)
+TSR_COST_ANCHOR_RE = re.compile(
+    r"What\s+were\s+(?:the|your)\s+Fund\s+costs", re.IGNORECASE
+)
 
 SERIF_KEYWORDS = ("times", "georgia", "garamond", "cambria", "serif", "palatino")
 MONO_KEYWORDS = ("courier", "consolas", "mono")
@@ -63,6 +68,19 @@ DEFAULT_STYLE_TOKENS: dict[str, Any] = {
 
 
 @dataclass
+class DiscoveredTsrClass:
+    """A single Share Class Tailored Shareholder Report (Item 1) discovered inside an N-1A N-CSR."""
+
+    fund_name: str
+    class_name: str
+    ticker: str | None
+    cost_per_10k: str | None
+    expense_ratio: str | None
+    start_offset: int
+    end_offset: int
+
+
+@dataclass
 class DiscoveredFundSection:
     """A Fund / Series section discovered inside an SEC filing before full parsing."""
 
@@ -75,6 +93,7 @@ class DiscoveredFundSection:
     detected_statements: list[str]
     has_notes: bool
     is_combined_trust: bool = False
+    share_classes: list[DiscoveredTsrClass] = field(default_factory=list)
 
 
 @dataclass
@@ -108,6 +127,19 @@ class ExtractedNote:
 
 
 @dataclass
+class ParsedTsrReport:
+    """Harvested per-class Tailored Shareholder Report ready for Sidewinder TSR publishing."""
+
+    fund_name: str
+    class_name: str
+    ticker: str | None
+    report_period_label: str
+    statements: list[ExtractedStatement]
+    notes: list[ExtractedNote]
+    monikers: dict[str, str]
+
+
+@dataclass
 class ParsedSecFiling:
     style_tokens: dict[str, Any]
     statements: list[ExtractedStatement]
@@ -117,6 +149,7 @@ class ParsedSecFiling:
     detected_fund_type: str
     selected_fund_name: str | None = None
     discovered_funds: list[DiscoveredFundSection] = field(default_factory=list)
+    tsr_reports: list[ParsedTsrReport] = field(default_factory=list)
 
 
 def _clean_text(text: str) -> str:
@@ -314,13 +347,373 @@ def _find_notes_headings(raw_html: str) -> list[int]:
         before = raw_html[max(0, pos - 120) : pos].lower()
         if "<a " in before and "</a>" not in before:
             continue
-        after_txt = _strip_tags(raw_html[m.end() : m.end() + 3000])
+        after_txt = _strip_tags(raw_html[m.end() : m.end() + 3500])
         if len(after_txt) < 120:
+            continue
+        # Skip Table of Contents rows (e.g. "Notes to Financial Statements | 47 | Approval of...")
+        if re.match(r"^\d{1,3}\s+(?:Approval|Item\s+8|Report\s+of|Liquidity|Trustees|Tax)", after_txt, re.I):
+            continue
+        if re.match(r"^\d{1,3}\s+[A-Z]", after_txt) and "note 1" not in after_txt[:400].lower() and "significant accounting" not in after_txt[:600].lower():
             continue
         if positions and pos - positions[-1] < 15_000:
             continue
         positions.append(pos)
     return positions
+
+
+def detect_filing_html_signals(raw_bytes: bytes) -> dict[str, Any]:
+    """Detect Rule 30e-1 TSR presence and open-end (N-1A) vs closed-end (N-2) signals from HTML."""
+    raw_html = raw_bytes.decode("utf-8", errors="ignore")
+    item7_pos = raw_html.lower().find("item 7")
+    head_zone = raw_html[: item7_pos if item7_pos > 10_000 else min(len(raw_html), 3_000_000)]
+    tsr_count = len(TSR_COST_ANCHOR_RE.findall(head_zone))
+    sample_low = raw_html[:250_000].lower()
+    has_rule_30e1 = "rule 30e-1" in sample_low or tsr_count > 0
+    is_closed_end = "closed-end" in sample_low and not has_rule_30e1
+    inferred_reg = "N-1A" if (has_rule_30e1 or "open-end" in sample_low) else ("N-2" if is_closed_end else "UNKNOWN")
+    return {
+        "has_tsr_item1": tsr_count > 0,
+        "tsr_class_count": tsr_count,
+        "inferred_registration_form": inferred_reg,
+    }
+
+
+def _norm_fund_key(name: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", name.lower()).strip()
+
+
+def discover_tsr_classes(raw_html: str) -> list[DiscoveredTsrClass]:
+    """Discover every Share Class Tailored Shareholder Report (Item 1) inside an N-1A N-CSR."""
+    item7_pos = raw_html.lower().find("item 7")
+    item1_end = item7_pos if item7_pos > 10_000 else len(raw_html)
+    item1 = raw_html[:item1_end]
+
+    anchors = list(TSR_COST_ANCHOR_RE.finditer(item1))
+    if not anchors:
+        return []
+
+    classes: list[DiscoveredTsrClass] = []
+    for idx, m in enumerate(anchors):
+        # Each TSR starts roughly 2–5KB before the "What were the Fund costs" heading
+        prev_anchor = anchors[idx - 1].end() if idx > 0 else 0
+        start_off = max(prev_anchor, m.start() - 5_500)
+        next_start = anchors[idx + 1].start() - 5_500 if idx + 1 < len(anchors) else item1_end
+        end_off = max(m.end() + 4_000, min(item1_end, next_start))
+
+        # Inspect cost table & cover header inside this TSR slice
+        header_txt = _strip_tags(item1[start_off : m.start()])
+        cost_chunk = item1[m.start() : min(end_off, m.start() + 9_000)]
+        cost_soup = BeautifulSoup(cost_chunk, "lxml")
+
+        fund_name = ""
+        class_name = ""
+        cost_10k: str | None = None
+        exp_ratio: str | None = None
+
+        for tbl in cost_soup.find_all("table")[:3]:
+            rows = _normalize_table_rows(tbl, max_rows=8)
+            if len(rows) >= 2 and any("10,000" in c or "cost" in c.lower() for c in rows[0]):
+                data_row = rows[1]
+                fc_cell = data_row[0] if data_row else ""
+                m_fc = re.match(r"^(.+?)\s*\(([^)]+)\)\s*$", fc_cell)
+                if m_fc:
+                    fund_name = _clean_text(m_fc.group(1))
+                    class_name = _clean_text(m_fc.group(2))
+                elif fc_cell:
+                    fund_name = _clean_text(fc_cell)
+                for cell in data_row[1:]:
+                    if "$" in cell and cost_10k is None:
+                        cost_10k = cell.replace("$ ", "$")
+                    elif "%" in cell and exp_ratio is None:
+                        exp_ratio = cell.replace(" %", "%")
+                break
+
+        # Extract Share Class and Ticker from TSR cover header (e.g. "Class A : ACCBX", "Admiral Shares | VFIAX", etc.)
+        ticker: str | None = None
+        m_cls_tick = re.search(
+            r"((?:Invesco\s+Cash\s+Reserve|Class\s+[A-Z0-9]+(?:\s+Shares)?|Investor(?:\s+Class|\s+Shares)?|"
+            r"Institutional(?:\s+Select|\s+Plus)?(?:\s+Class|\s+Shares)?|Admiral(?:\s+Shares)?|"
+            r"ETF(?:\s+Shares)?|Advisor(?:\s+Class|\s+Shares)?|Retail(?:\s+Class|\s+Shares)?|"
+            r"Service(?:\s+Class|\s+Shares)?|Select(?:\s+Class|\s+Shares)?))\s*[:|\-—]\s*([A-Z]{3,5})\b",
+            header_txt,
+        )
+        if m_cls_tick:
+            if not class_name:
+                class_name = _clean_text(m_cls_tick.group(1))
+            ticker = m_cls_tick.group(2).strip()
+        else:
+            m_tick = re.search(r"[:|]\s*([A-Z]{4,5})\b", header_txt[-1200:])
+            if m_tick:
+                ticker = m_tick.group(1).strip()
+            else:
+                m_tick5 = re.search(r"\b([A-Z]{4}X)\b", header_txt[-1200:])
+                if m_tick5:
+                    ticker = m_tick5.group(1).strip()
+
+        if not fund_name:
+            # Fallback: extract Fund name from "important information about <Fund Name> (the Fund)"
+            m_about = re.search(
+                r"important\s+information\s+about\s+([A-Z][A-Za-z0-9&'\-/\s]{3,90}?)\s*(?:\(|for\s+the\s+period)",
+                header_txt,
+                re.IGNORECASE,
+            )
+            if m_about:
+                fund_name = _clean_text(m_about.group(1))
+
+        if not class_name:
+            class_name = "Single Class" if ticker else f"Class {idx + 1}"
+
+        if fund_name:
+            classes.append(
+                DiscoveredTsrClass(
+                    fund_name=fund_name,
+                    class_name=class_name,
+                    ticker=ticker,
+                    cost_per_10k=cost_10k,
+                    expense_ratio=exp_ratio,
+                    start_offset=start_off,
+                    end_offset=end_off,
+                )
+            )
+
+    return classes
+
+
+def _match_tsr_classes_to_fund(
+    fund_name: str,
+    all_tsrs: list[DiscoveredTsrClass],
+) -> list[DiscoveredTsrClass]:
+    if not all_tsrs:
+        return []
+    target_key = _norm_fund_key(fund_name)
+    # 1. Exact normalized name match
+    exact = [t for t in all_tsrs if _norm_fund_key(t.fund_name) == target_key]
+    if exact:
+        return exact
+    # 2. Substring match (e.g. "500 Index Fund" inside "Vanguard 500 Index Fund")
+    sub = [
+        t
+        for t in all_tsrs
+        if target_key in _norm_fund_key(t.fund_name)
+        or _norm_fund_key(t.fund_name) in target_key
+    ]
+    if sub:
+        return sub
+    return []
+
+
+def parse_tsr_class_html(
+    raw_html: str,
+    tsr_class: DiscoveredTsrClass,
+    *,
+    period_label: str,
+    form_type: str,
+) -> ParsedTsrReport:
+    """Harvest tables, narrative commentary, and monikers for a single Share Class TSR."""
+    chunk = raw_html[tsr_class.start_offset : tsr_class.end_offset]
+    soup = BeautifulSoup(chunk, "lxml")
+    for junk in soup(["script", "style", "noscript"]):
+        junk.decompose()
+
+    monikers: dict[str, str] = {
+        "FUND_NAME": tsr_class.fund_name,
+        "SHARE_CLASS": tsr_class.class_name,
+        "PERIOD_END": period_label,
+    }
+    if tsr_class.ticker:
+        monikers["TICKER"] = tsr_class.ticker
+    if tsr_class.cost_per_10k:
+        monikers["COST_PER_10K"] = tsr_class.cost_per_10k
+    if tsr_class.expense_ratio:
+        monikers["EXPENSE_RATIO"] = tsr_class.expense_ratio
+
+    statements: list[ExtractedStatement] = []
+    seen_titles: set[str] = set()
+
+    for t_idx, tbl in enumerate(soup.find_all("table")):
+        rows = _normalize_table_rows(tbl, max_rows=20)
+        if len(rows) < 2:
+            continue
+        flat = " ".join(" ".join(r) for r in rows).lower()
+        # Skip 1-row footnote legends like ['*', 'Annualized.']
+        if len(rows) == 1 or (len(rows) <= 2 and all(len(r[0]) <= 3 for r in rows)):
+            continue
+
+        if "10,000" in flat or "costs paid as a percentage" in flat:
+            stmt_type = StatementType.FEE_TABLE
+            title = "Fund Costs (Rule 30e-1)"
+            subtitle = "Costs of a $10,000 Investment"
+        elif "fund net assets" in flat or "portfolio turnover" in flat or "number of portfolio holdings" in flat:
+            stmt_type = StatementType.FINANCIAL_HIGHLIGHTS
+            title = "Key Fund Statistics"
+            subtitle = f"As of {period_label}"
+            for r in rows:
+                lbl = r[0].lower()
+                val = r[1] if len(r) > 1 else ""
+                if "net assets" in lbl and val:
+                    monikers["NET_ASSETS"] = val.replace("$ ", "$")
+                elif "holdings" in lbl and val:
+                    monikers["HOLDINGS_COUNT"] = val
+                elif "turnover" in lbl and val:
+                    monikers["TURNOVER_RATE"] = val.replace(" %", "%")
+                elif "advisory fees" in lbl and val:
+                    monikers["ADVISORY_FEES_PAID"] = val.replace("$ ", "$")
+        elif "average annual total return" in flat or ("1 year" in flat and "5 year" in flat):
+            stmt_type = StatementType.PERFORMANCE_TABLE
+            title = "Average Annual Total Returns"
+            subtitle = f"{tsr_class.class_name}" + (f" ({tsr_class.ticker})" if tsr_class.ticker else "")
+        elif any("%" in c for r in rows for c in r[1:]) and len(rows) >= 3:
+            stmt_type = StatementType.SOI
+            title = "Portfolio Composition & Top Holdings"
+            subtitle = "% of Net Assets / Total Investments"
+        else:
+            continue
+
+        if title in seen_titles:
+            continue
+        seen_titles.add(title)
+
+        max_cols = max(2, min(max(len(r) for r in rows), 5))
+        has_header = any(
+            k in " ".join(rows[0]).lower()
+            for k in ("fund", "costs", "1 year", "5 year", "sector", "holding", "asset", "investment")
+        ) and not any(_parse_decimal(c) is not None for c in rows[0][1:])
+
+        if has_header:
+            columns = list(rows[0][:max_cols])
+            data_rows = rows[1:]
+        elif stmt_type == StatementType.FINANCIAL_HIGHLIGHTS:
+            columns = ["Statistic", "Value"]
+            data_rows = rows
+        elif stmt_type == StatementType.SOI:
+            columns = ["Holding / Category", "% Weight"] if max_cols == 2 else ["Holding / Category"] + [f"Col {i}" for i in range(1, max_cols)]
+            data_rows = rows
+        else:
+            columns = ["Metric", "Value"] if max_cols == 2 else ["Metric"] + [f"Col {i}" for i in range(1, max_cols)]
+            data_rows = rows
+
+        while len(columns) < max_cols:
+            columns.append(f"Col {len(columns)}")
+
+        lines: list[ExtractedLine] = []
+        for r_idx, row in enumerate(data_rows[:15]):
+            label = row[0][:300]
+            val_cells = [c.replace("$ ", "$").replace(" %", "%") for c in row[1:max_cols]]
+            while len(val_cells) < max_cols - 1:
+                val_cells.append("")
+            primary_amt = next((_parse_decimal(vc) for vc in val_cells if _parse_decimal(vc) is not None), None)
+            lines.append(
+                ExtractedLine(
+                    row_order=r_idx,
+                    row_type=_classify_row_type(label, primary_amt is not None),
+                    indent_level=0,
+                    label=label,
+                    primary_amount=primary_amt,
+                    values=val_cells,
+                    source_lineage={
+                        "sec_form": form_type,
+                        "tsr_class": tsr_class.class_name,
+                        "ticker": tsr_class.ticker,
+                        "table_index": t_idx,
+                        "row_index": r_idx,
+                    },
+                )
+            )
+        if lines:
+            statements.append(
+                ExtractedStatement(
+                    statement_type=stmt_type,
+                    title=title,
+                    subtitle=subtitle,
+                    columns=columns[:max_cols],
+                    lines=lines,
+                    unit_scale=1,
+                )
+            )
+
+    # Extract concise TSR narrative notes (Report Overview, Performance Discussion, Additional Info)
+    paragraphs: list[str] = []
+    for tag in soup.find_all(["p", "div"]):
+        if tag.find_parent("table") is not None:
+            continue
+        if tag.name == "div" and tag.find(["p", "div", "table"]) is not None:
+            continue
+        txt = _clean_text(tag.get_text(" ", strip=True))
+        if len(txt) >= 35 and txt not in paragraphs:
+            paragraphs.append(txt)
+
+    notes: list[ExtractedNote] = []
+    overview_paras = [p for p in paragraphs if "shareholder report" in p.lower() or "additional information" in p.lower()][:2]
+    if overview_paras:
+        body = "\n\n".join(overview_paras).replace(tsr_class.fund_name, "{{FUND_NAME}}")
+        notes.append(
+            ExtractedNote(
+                note_key="tsr_overview",
+                title="Shareholder Report Overview",
+                category="TSR Overview",
+                body_template=body[:1500],
+                detected_monikers=["FUND_NAME", "SHARE_CLASS", "PERIOD_END"],
+            )
+        )
+    else:
+        notes.append(
+            ExtractedNote(
+                note_key="tsr_overview",
+                title="Shareholder Report Overview",
+                category="TSR Overview",
+                body_template=(
+                    "This Tailored Shareholder Report provides key cost, performance, and portfolio "
+                    "statistics for {{FUND_NAME}} ({{SHARE_CLASS}}) for the period ended {{PERIOD_END}}."
+                ),
+                detected_monikers=["FUND_NAME", "SHARE_CLASS", "PERIOD_END"],
+            )
+        )
+
+    perf_paras = [
+        p
+        for p in paragraphs
+        if any(k in p.lower() for k in ("performance", "benchmark", "outperform", "underperform", "market", "return"))
+        and p not in overview_paras
+    ][:3]
+    if perf_paras:
+        body = "\n\n".join(perf_paras).replace(tsr_class.fund_name, "{{FUND_NAME}}")
+        notes.append(
+            ExtractedNote(
+                note_key="tsr_performance",
+                title="How Did the Fund Perform?",
+                category="Performance Commentary",
+                body_template=body[:1800],
+                detected_monikers=["FUND_NAME"],
+            )
+        )
+
+    change_paras = [
+        p
+        for p in paragraphs
+        if any(k in p.lower() for k in ("material fund change", "householding", "deliver", "website", "toll-free", "contacting us"))
+        and p not in overview_paras
+        and p not in perf_paras
+    ][:2]
+    if change_paras:
+        notes.append(
+            ExtractedNote(
+                note_key="tsr_additional_info",
+                title="Availability of Additional Information",
+                category="Shareholder Information",
+                body_template="\n\n".join(change_paras)[:1200],
+                detected_monikers=[],
+            )
+        )
+
+    return ParsedTsrReport(
+        fund_name=tsr_class.fund_name,
+        class_name=tsr_class.class_name,
+        ticker=tsr_class.ticker,
+        report_period_label=period_label,
+        statements=statements,
+        notes=notes,
+        monikers=monikers,
+    )
 
 
 def discover_filing_funds(
@@ -329,7 +722,7 @@ def discover_filing_funds(
     category: SecFilingCategory,
     entity_name: str,
 ) -> list[DiscoveredFundSection]:
-    """Scan the full raw HTML filing quickly to discover all Fund / Series Item 7 sections."""
+    """Scan the full raw HTML filing quickly to discover all Fund / Series Item 7 sections and Item 1 TSR classes."""
     raw_html = raw_bytes.decode("utf-8", errors="ignore")
     total_len = len(raw_html)
 
@@ -347,6 +740,8 @@ def discover_filing_funds(
                 is_combined_trust=False,
             )
         ]
+
+    all_tsrs = discover_tsr_classes(raw_html)
 
     # 1. Locate genuine standalone Statement of Assets and Liabilities headings backed by a table
     soa_anchors: list[tuple[int, str]] = []
@@ -380,11 +775,12 @@ def discover_filing_funds(
                 detected_statements=["OTHER"],
                 has_notes=n_start is not None,
                 is_combined_trust=False,
+                share_classes=all_tsrs,
             )
         ]
 
     is_plural_combined = any("statements of assets" in txt.lower() for _, txt in soa_anchors)
-    soa_anchors = soa_anchors[:20]
+    soa_anchors = soa_anchors[:25]
     sections: list[DiscoveredFundSection] = []
 
     for idx, (pos, _txt) in enumerate(soa_anchors):
@@ -441,6 +837,8 @@ def discover_filing_funds(
             else:
                 detected_name = entity_name
 
+        matched_classes = _match_tsr_classes_to_fund(detected_name, all_tsrs)
+
         sections.append(
             DiscoveredFundSection(
                 index=idx,
@@ -452,6 +850,7 @@ def discover_filing_funds(
                 detected_statements=found_stmts,
                 has_notes=fund_notes_start is not None,
                 is_combined_trust=is_plural_combined,
+                share_classes=matched_classes,
             )
         )
 
@@ -1042,27 +1441,48 @@ def _extract_structured_ncsr_notes(
             blocks.append(cur)
         i += 1
 
-    # Detect whether top-level notes are lettered (A., B., C. — Vanguard style) or numbered (1., 2., 3. — Fidelity/GAAP)
-    letter_hits = sum(1 for b in blocks if re.match(r"^(?:Note\s+)?[A-H]\.\s+", b))
-    number_hits = sum(1 for b in blocks if re.match(r"^(?:Note\s+)?\d{1,2}\.\s+[A-Z]", b))
-    use_letters = letter_hits >= 2
+    # Detect top-level Note style:
+    #   - Explicit "NOTE 1—" / "Note 1." (Invesco / standard GAAP)
+    #   - Lettered "A." / "B." (Vanguard)
+    #   - Numbered "1. Organization." (Fidelity / iShares)
+    explicit_note_re = re.compile(r"^NOTE\s+(\d{1,2})\s*[—–\-.:]?\s+([A-Z].+)$", re.IGNORECASE)
+    letter_re = re.compile(r"^(?:Note\s+)?([A-H])\.\s+(.+)$")
+    num_re = re.compile(r"^(?:Note\s+)?(\d{1,2})\.\s+([A-Z].+)$")
 
-    grouped: list[tuple[str, str, list[str]]] = []  # (marker, first_line_remainder, paragraphs)
+    explicit_hits = sum(1 for b in blocks if explicit_note_re.match(b))
+    letter_hits = sum(1 for b in blocks if letter_re.match(b))
+    number_hits = sum(1 for b in blocks if num_re.match(b))
+
+    mode = (
+        "explicit"
+        if explicit_hits >= 2
+        else "letters"
+        if letter_hits >= 2
+        else "numbers"
+    )
+
+    grouped: list[tuple[str, str, list[str]]] = []
     intro_paras: list[str] = []
 
     for b in blocks:
-        if use_letters:
-            m_let = re.match(r"^(?:Note\s+)?([A-Z])\.\s+(.+)$", b)
+        if mode == "explicit":
+            m_exp = explicit_note_re.match(b)
+            if m_exp:
+                marker, rem = m_exp.group(1), m_exp.group(2)
+                body_init = [] if len(rem) <= 85 and ":" not in rem else [rem]
+                grouped.append((marker, rem, body_init))
+                continue
+        elif mode == "letters":
+            m_let = letter_re.match(b)
             if m_let:
                 marker, rem = m_let.group(1), m_let.group(2)
                 grouped.append((marker, rem, [rem]))
                 continue
         else:
-            m_num = re.match(r"^(?:Note\s+)?(\d{1,2})\.\s+([A-Z].+)$", b)
+            m_num = num_re.match(b)
             if m_num:
                 marker, rem = m_num.group(1), m_num.group(2)
-                # If remainder is just a title (short, no verb/colon prose), don't duplicate it as body
-                body_init = [] if len(rem) <= 75 and ":" not in rem else [rem]
+                body_init = [] if len(rem) <= 80 and ":" not in rem else [rem]
                 grouped.append((marker, rem, body_init))
                 continue
 
@@ -1071,14 +1491,13 @@ def _extract_structured_ncsr_notes(
         else:
             intro_paras.append(b)
 
-    # If lettered notes didn't trigger enough sections, fall back to numbered sections
-    if use_letters and len(grouped) < 2 and number_hits >= 2:
+    if mode == "letters" and len(grouped) < 2 and number_hits >= 2:
         grouped = []
         for b in blocks:
-            m_num = re.match(r"^(?:Note\s+)?(\d{1,2})\.\s+([A-Z].+)$", b)
+            m_num = num_re.match(b)
             if m_num:
                 marker, rem = m_num.group(1), m_num.group(2)
-                body_init = [] if len(rem) <= 75 and ":" not in rem else [rem]
+                body_init = [] if len(rem) <= 80 and ":" not in rem else [rem]
                 grouped.append((marker, rem, body_init))
             elif grouped:
                 grouped[-1][2].append(b)
@@ -1086,7 +1505,6 @@ def _extract_structured_ncsr_notes(
     notes: list[ExtractedNote] = []
     seen_keys: set[str] = set()
 
-    # If there is substantial intro text before Note 1 (e.g. Organization overview), keep it cleanly
     if intro_paras and not grouped:
         grouped.append(("1", "Organization & Significant Accounting Policies", intro_paras))
 
@@ -1103,11 +1521,17 @@ def _extract_structured_ncsr_notes(
         seen_keys.add(key)
 
         used_monikers: list[str] = []
-        for candidate_name in (fund_name, entity_name):
-            if candidate_name and len(candidate_name) >= 5 and candidate_name in body:
-                body = body.replace(candidate_name, "{{FUND_NAME}}")
-                if "FUND_NAME" not in used_monikers:
-                    used_monikers.append("FUND_NAME")
+        if fund_name and len(fund_name) >= 5 and fund_name in body:
+            body = body.replace(fund_name, "{{FUND_NAME}}")
+            used_monikers.append("FUND_NAME")
+        if entity_name and len(entity_name) >= 5 and entity_name != fund_name and entity_name in body:
+            monikers.setdefault("TRUST_NAME", entity_name)
+            body = body.replace(entity_name, "{{TRUST_NAME}}")
+            used_monikers.append("TRUST_NAME")
+        period_val = monikers.get("PERIOD_END")
+        if period_val and period_val in body:
+            body = body.replace(period_val, "{{PERIOD_END}}")
+            used_monikers.append("PERIOD_END")
 
         if category == "Advisory Fees & Related Parties" and "ADVISORY_FEE_RATE" not in monikers:
             pct_match = PERCENT_RE.search(body)
@@ -1251,12 +1675,15 @@ def parse_sec_filing_html(
     entity_name: str,
     period_label: str,
     fund_section_index: int = 0,
+    build_tsr: bool = False,
+    discovered: list[DiscoveredFundSection] | None = None,
 ) -> ParsedSecFiling:
-    """Harvest Style Library, full Item 7 GAAP statements, Notes Library, and Monikers."""
+    """Harvest Style Library, full Item 7 GAAP statements, Notes Library, Monikers, and per-class TSRs."""
     raw_html = raw_bytes.decode("utf-8", errors="ignore")
     style_tokens = extract_style_tokens(raw_html)
 
-    discovered = discover_filing_funds(raw_bytes, category=category, entity_name=entity_name)
+    if discovered is None:
+        discovered = discover_filing_funds(raw_bytes, category=category, entity_name=entity_name)
     chosen = discovered[fund_section_index] if 0 <= fund_section_index < len(discovered) else discovered[0]
     effective_fund_name = chosen.fund_name or entity_name
 
@@ -1272,6 +1699,8 @@ def parse_sec_filing_html(
         "FUND_NAME": effective_fund_name,
         "PERIOD_END": period_label,
     }
+    if entity_name and entity_name != effective_fund_name:
+        monikers["TRUST_NAME"] = entity_name
     if "NET_ASSETS" in key_metrics:
         monikers["NET_ASSETS"] = f"${key_metrics['NET_ASSETS']:,.2f}"
     if "TOTAL_ASSETS" in key_metrics:
@@ -1303,10 +1732,23 @@ def parse_sec_filing_html(
             monikers=monikers,
         )
 
+    # Build per-class Tailored Shareholder Reports (TSRs) for N-1A N-CSR filings
+    tsr_reports: list[ParsedTsrReport] = []
+    if build_tsr and category == SecFilingCategory.N_CSR and chosen.share_classes:
+        for tsr_cls in chosen.share_classes:
+            tsr_reports.append(
+                parse_tsr_class_html(
+                    raw_html,
+                    tsr_cls,
+                    period_label=period_label,
+                    form_type=form_type,
+                )
+            )
+
     name_low = effective_fund_name.lower()
     if "etf" in name_low or "spdr" in name_low or "ishares" in name_low:
         fund_type = "ETF"
-    elif "money market" in name_low or "treasury" in name_low:
+    elif "money market" in name_low or "money portfolio" in name_low or "treasury" in name_low:
         fund_type = "Money Market"
     elif "closed-end" in name_low or form_type.upper().startswith("N-2"):
         fund_type = "Closed-End Fund"
@@ -1324,4 +1766,5 @@ def parse_sec_filing_html(
         detected_fund_type=fund_type,
         selected_fund_name=effective_fund_name,
         discovered_funds=discovered,
+        tsr_reports=tsr_reports,
     )

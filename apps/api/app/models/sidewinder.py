@@ -12,6 +12,7 @@ from app.models.base import Base, TenantScopedMixin, TimestampMixin
 
 class SidewinderDocumentType(StrEnum):
     SHAREHOLDER_REPORT = "SHAREHOLDER_REPORT"
+    TSR = "TSR"
     PROSPECTUS = "PROSPECTUS"
     FINANCIAL_STATEMENTS = "FINANCIAL_STATEMENTS"
 
@@ -70,7 +71,7 @@ class SidewinderDocument(Base, TenantScopedMixin, TimestampMixin):
     __tablename__ = "documents"
     __table_args__ = (
         CheckConstraint(
-            "document_type IN ('SHAREHOLDER_REPORT', 'PROSPECTUS', 'FINANCIAL_STATEMENTS')",
+            "document_type IN ('SHAREHOLDER_REPORT', 'TSR', 'PROSPECTUS', 'FINANCIAL_STATEMENTS')",
             name="document_type_valid",
         ),
         CheckConstraint(

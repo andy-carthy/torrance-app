@@ -378,3 +378,118 @@ async def test_multifund_deep_ncsr_harvest_beyond_2500kb(api_client: AsyncClient
     assert pages_resp.status_code == 200
     assert pages_resp.json()["page_count"] >= 1
 
+
+async def test_n1a_per_class_tsr_harvest_and_delete(api_client: AsyncClient) -> None:
+    """Verify N-1A N-CSR builds a dedicated Sidewinder TSR per share class + NOTE 1— parsing + DELETE."""
+    suffix = uuid4().hex[:8]
+    email = f"tsr-{suffix}@torrance.com"
+    await create_tenant_and_user(slug_prefix=f"tsr-{suffix}", email=email, role=UserRole.ADMIN)
+    token = (
+        await api_client.post(
+            "/api/v1/auth/login", json={"email": email, "password": "test-password-123"}
+        )
+    ).json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+
+    n1a_html = (
+        "<!DOCTYPE html><html><head><style>body{font-family:Arial;color:#001f5b;}</style></head><body>"
+        """
+        <div>Item 1. Reports to Stockholders. Rule 30e-1 open-end report.</div>
+        <div>Invesco Sample Bond Fund</div>
+        <div>Class A : SBFAX</div>
+        <div>SEMI-ANNUAL SHAREHOLDER REPORT | August 31, 2026</div>
+        <p>This semi-annual shareholder report contains important information about Invesco Sample Bond Fund for the period ended August 31, 2026.</p>
+        <h3>What were the Fund costs for the last six months?</h3>
+        <table>
+          <tr><th>Fund (Class)</th><th>Costs of a $10,000 investment</th><th>Costs paid as a percentage of a $10,000 investment</th></tr>
+          <tr><td>Invesco Sample Bond Fund (Class A)</td><td>$35</td><td>0.70%</td></tr>
+        </table>
+        <table>
+          <tr><td>Fund net assets</td><td>$1,250,000,000</td></tr>
+          <tr><td>Total number of portfolio holdings</td><td>412</td></tr>
+          <tr><td>Portfolio turnover rate</td><td>85%</td></tr>
+        </table>
+        """
+        + ("<!-- tsr-sep -->" * 400)
+        + """
+        <div>Invesco Sample Bond Fund</div>
+        <div>Class R6 : SBFRX</div>
+        <div>SEMI-ANNUAL SHAREHOLDER REPORT | August 31, 2026</div>
+        <p>This semi-annual shareholder report contains important information about Invesco Sample Bond Fund for the period ended August 31, 2026.</p>
+        <h3>What were the Fund costs for the last six months?</h3>
+        <table>
+          <tr><th>Fund (Class)</th><th>Costs of a $10,000 investment</th><th>Costs paid as a percentage of a $10,000 investment</th></tr>
+          <tr><td>Invesco Sample Bond Fund (Class R6)</td><td>$18</td><td>0.36%</td></tr>
+        </table>
+        <table>
+          <tr><td>Fund net assets</td><td>$1,250,000,000</td></tr>
+          <tr><td>Total number of portfolio holdings</td><td>412</td></tr>
+          <tr><td>Portfolio turnover rate</td><td>85%</td></tr>
+        </table>
+        """
+        + ("<!-- item7-sep -->" * 600)
+        + """
+        <div>Item 7. Financial Statements and Financial Highlights</div>
+        <div>Invesco Sample Bond Fund</div>
+        <div>Statement of Assets and Liabilities</div>
+        <table>
+          <tr><td>Line Item</td><td>Amount</td></tr>
+          <tr><td>Total Assets</td><td>1,260,000,000</td></tr>
+          <tr><td>Total Liabilities</td><td>10,000,000</td></tr>
+          <tr><td>Net Assets</td><td>1,250,000,000</td></tr>
+        </table>
+        <div>Notes to Financial Statements</div>
+        <div>NOTE 1—</div><div>Significant Accounting Policies</div>
+        <p>Invesco Sample Bond Fund is a series of Invesco Sample Trust registered under the Investment Company Act of 1940 for the period ended August 31, 2026.</p>
+        <div>NOTE 2—</div><div>Advisory Fees and Affiliates</div>
+        <p>The investment adviser receives an annual advisory fee of 0.27% of average daily net assets.</p>
+        </body></html>
+        """
+    ).encode("utf-8")
+
+    resp = await api_client.post(
+        "/api/v1/onboarding/sec/import-html",
+        headers=headers,
+        data={
+            "cik": "0000842790",
+            "entity_name": "Invesco Sample Trust",
+            "form_type": "N-CSRS",
+            "filing_category": "N_CSR",
+            "accession_number": f"0000842790-26-{suffix}",
+            "report_date": "2026-08-31",
+            "build_tsr_per_class": "true",
+        },
+        files={"file": ("invesco_tsr.htm", n1a_html, "text/html")},
+    )
+    assert resp.status_code == 201
+    summary = resp.json()
+    assert summary["fund_name"] == "Invesco Sample Bond Fund"
+    assert summary["note_count"] == 2
+    assert len(summary["tsr_documents"]) == 2
+    assert {t["ticker"] for t in summary["tsr_documents"]} == {"SBFAX", "SBFRX"}
+
+    # Verify TSR renders cleanly via Typst with class-specific monikers
+    tsr_doc_id = summary["tsr_documents"][0]["document_id"]
+    tsr_ws = (await api_client.get(f"/api/v1/sidewinder/documents/{tsr_doc_id}", headers=headers)).json()
+    assert tsr_ws["document_type"] == "TSR"
+    assert tsr_ws["share_class"] in {"Class A", "Class R6"}
+    assert "COST_PER_10K" in tsr_ws["moniker_values"]
+
+    tsr_pages = await api_client.get(
+        f"/api/v1/sidewinder/documents/{tsr_doc_id}/pages", headers=headers
+    )
+    assert tsr_pages.status_code == 200
+    assert tsr_pages.json()["page_count"] >= 1
+    assert "<svg" in tsr_pages.json()["pages"][0]
+
+    # Verify DELETE removes the TSR document cleanly
+    del_resp = await api_client.delete(
+        f"/api/v1/sidewinder/documents/{tsr_doc_id}", headers=headers
+    )
+    assert del_resp.status_code == 204
+    gone_resp = await api_client.get(
+        f"/api/v1/sidewinder/documents/{tsr_doc_id}", headers=headers
+    )
+    assert gone_resp.status_code == 404
+
+

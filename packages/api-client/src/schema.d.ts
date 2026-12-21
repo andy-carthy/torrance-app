@@ -159,6 +159,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/onboarding/sec/import-batch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Import Sec Filing Batch
+         * @description Onboard all confirmed funds in a filing with full Notes/Monikers analysis and per-class TSRs for N-1A filers.
+         */
+        post: operations["importSecFilingBatch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/onboarding/sec/import-html": {
         parameters: {
             query?: never;
@@ -185,7 +205,7 @@ export interface paths {
         };
         /**
          * Inspect Sec Filing
-         * @description Download (and cache) an SEC filing to discover all individual Funds/Series and statements inside it.
+         * @description Download & scan an SEC filing to detect filing type, all Funds/Series, and per-class TSRs before confirmation.
          */
         get: operations["inspectSecFiling"];
         put?: never;
@@ -258,7 +278,8 @@ export interface paths {
         get: operations["getSidewinderDoc"];
         put?: never;
         post?: never;
-        delete?: never;
+        /** Delete Document */
+        delete: operations["deleteSidewinderDoc"];
         options?: never;
         head?: never;
         /** Update Document */
@@ -373,10 +394,43 @@ export interface components {
              */
             tenant_id: string;
         };
+        /** BatchOnboardingSummaryResponse */
+        BatchOnboardingSummaryResponse: {
+            /** Accession Number */
+            accession_number: string;
+            /** Cik */
+            cik: string;
+            /** Entity Name */
+            entity_name: string;
+            filing_category: components["schemas"]["SecFilingCategory"];
+            /** Filing Purpose */
+            filing_purpose: string;
+            /** Form Type */
+            form_type: string;
+            /** Funds */
+            funds: components["schemas"]["OnboardingSummaryResponse"][];
+            /** Is N1A Filer */
+            is_n1a_filer: boolean;
+            /** Registration Form */
+            registration_form: string;
+            /** Total Funds Onboarded */
+            total_funds_onboarded: number;
+            /** Total Notes */
+            total_notes: number;
+            /** Total Statements */
+            total_statements: number;
+            /** Total Tsr Documents */
+            total_tsr_documents: number;
+        };
         /** Body_importSecFilingHtml */
         Body_importSecFilingHtml: {
             /** Accession Number */
             accession_number: string;
+            /**
+             * Build Tsr Per Class
+             * @default true
+             */
+            build_tsr_per_class: boolean;
             /** Cik */
             cik: string;
             /** Entity Name */
@@ -420,6 +474,19 @@ export interface components {
             index: number;
             /** Is Combined Trust */
             is_combined_trust: boolean;
+            /** Share Classes */
+            share_classes?: components["schemas"]["DiscoveredShareClassItem"][];
+        };
+        /** DiscoveredShareClassItem */
+        DiscoveredShareClassItem: {
+            /** Class Name */
+            class_name: string;
+            /** Cost Per 10K */
+            cost_per_10k?: string | null;
+            /** Expense Ratio */
+            expense_ratio?: string | null;
+            /** Ticker */
+            ticker?: string | null;
         };
         /** DocumentListItem */
         DocumentListItem: {
@@ -442,7 +509,11 @@ export interface components {
             period_label: string;
             /** Sec Form */
             sec_form: string | null;
+            /** Share Class */
+            share_class?: string | null;
             status: components["schemas"]["SidewinderDocumentStatus"];
+            /** Ticker */
+            ticker?: string | null;
             /** Title */
             title: string;
             /**
@@ -488,10 +559,14 @@ export interface components {
             period_label: string;
             /** Sec Form */
             sec_form: string | null;
+            /** Share Class */
+            share_class?: string | null;
             /** Statements */
             statements: components["schemas"]["StatementResponse"][];
             status: components["schemas"]["SidewinderDocumentStatus"];
             style_library: components["schemas"]["StyleLibraryResponse"];
+            /** Ticker */
+            ticker?: string | null;
             /** Title */
             title: string;
             /**
@@ -693,6 +768,8 @@ export interface components {
              * Format: uuid
              */
             style_library_id: string;
+            /** Tsr Documents */
+            tsr_documents?: components["schemas"]["TsrDocumentRef"][];
         };
         /**
          * PeriodStatus
@@ -803,6 +880,22 @@ export interface components {
             /** Name */
             name: string;
         };
+        /** SecBatchImportRequest */
+        SecBatchImportRequest: {
+            /** Accession Number */
+            accession_number?: string | null;
+            /**
+             * Build Tsr Per Class
+             * @default true
+             */
+            build_tsr_per_class: boolean;
+            /** Cik */
+            cik: string;
+            /** @default N_CSR */
+            filing_category: components["schemas"]["SecFilingCategory"];
+            /** Fund Indices */
+            fund_indices?: number[] | null;
+        };
         /**
          * SecFilingCategory
          * @enum {string}
@@ -830,6 +923,11 @@ export interface components {
         SecImportRequest: {
             /** Accession Number */
             accession_number?: string | null;
+            /**
+             * Build Tsr Per Class
+             * @default true
+             */
+            build_tsr_per_class: boolean;
             /** Cik */
             cik: string;
             /** @default N_CSR */
@@ -849,12 +947,22 @@ export interface components {
             /** Entity Name */
             entity_name: string;
             filing_category: components["schemas"]["SecFilingCategory"];
+            /** Filing Purpose */
+            filing_purpose: string;
             /** Form Type */
             form_type: string;
             /** Funds */
             funds: components["schemas"]["DiscoveredFundItem"][];
+            /** Is N1A Filer */
+            is_n1a_filer: boolean;
             /** Raw Size Bytes */
             raw_size_bytes: number;
+            /** Registration Form */
+            registration_form: string;
+            /** Total Tsr Classes */
+            total_tsr_classes: number;
+            /** Will Build Tsr */
+            will_build_tsr: boolean;
         };
         /** SecLookupResponse */
         SecLookupResponse: {
@@ -868,6 +976,11 @@ export interface components {
             filings: components["schemas"]["SecFilingOptionResponse"][];
             /** Fiscal Year End */
             fiscal_year_end: string | null;
+            /**
+             * Registration Form
+             * @default UNKNOWN
+             */
+            registration_form: string;
             /** Sic Description */
             sic_description: string;
             /** State Of Incorporation */
@@ -882,7 +995,7 @@ export interface components {
          * SidewinderDocumentType
          * @enum {string}
          */
-        SidewinderDocumentType: "SHAREHOLDER_REPORT" | "PROSPECTUS" | "FINANCIAL_STATEMENTS";
+        SidewinderDocumentType: "SHAREHOLDER_REPORT" | "TSR" | "PROSPECTUS" | "FINANCIAL_STATEMENTS";
         /** StatementLineResponse */
         StatementLineResponse: {
             /**
@@ -958,6 +1071,20 @@ export interface components {
             tokens_json: {
                 [key: string]: unknown;
             };
+        };
+        /** TsrDocumentRef */
+        TsrDocumentRef: {
+            /** Class Name */
+            class_name: string;
+            /**
+             * Document Id
+             * Format: uuid
+             */
+            document_id: string;
+            /** Ticker */
+            ticker?: string | null;
+            /** Title */
+            title: string;
         };
         /**
          * UserRole
@@ -1306,6 +1433,39 @@ export interface operations {
             };
         };
     };
+    importSecFilingBatch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SecBatchImportRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchOnboardingSummaryResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     importSecFilingHtml: {
         parameters: {
             query?: never;
@@ -1343,7 +1503,7 @@ export interface operations {
         parameters: {
             query: {
                 cik: string;
-                accession_number: string;
+                accession_number?: string | null;
                 category?: components["schemas"]["SecFilingCategory"];
             };
             header?: never;
@@ -1474,6 +1634,35 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["DocumentWorkspaceResponse"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    deleteSidewinderDoc: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
