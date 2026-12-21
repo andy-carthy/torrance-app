@@ -80,8 +80,12 @@ interface InspectResult {
 
 export function SecOnboardingView({
   onOpenSidewinder,
+  onBackToDashboard,
+  onOpenFundWorkspace,
 }: {
   onOpenSidewinder: (documentId: string) => void;
+  onBackToDashboard?: () => void;
+  onOpenFundWorkspace?: (fundDbId: string, tab?: string, docId?: string) => void;
 }) {
   const qc = useQueryClient();
   const [mode, setMode] = useState<"sec" | "upload">("sec");
@@ -224,7 +228,9 @@ export function SecOnboardingView({
       } else {
         setBatchSummary(data as BatchOnboardingResult);
         setInspectResult(null);
+        await qc.invalidateQueries({ queryKey: ["funds"] });
         await qc.invalidateQueries({ queryKey: ["sidewinder-docs"] });
+        window.scrollTo({ top: 0, behavior: "smooth" });
       }
     } catch (err: any) {
       setImportError(err?.message || "Unexpected error during batch onboarding.");
@@ -261,6 +267,7 @@ export function SecOnboardingView({
         setImportError(json?.detail || "Upload import failed.");
       } else {
         setSingleSummary(json as OnboardingResult);
+        await qc.invalidateQueries({ queryKey: ["funds"] });
         await qc.invalidateQueries({ queryKey: ["sidewinder-docs"] });
       }
     } catch (err: any) {
@@ -289,6 +296,27 @@ export function SecOnboardingView({
         }}
       >
         <div>
+          {onBackToDashboard && (
+            <button
+              onClick={onBackToDashboard}
+              style={{
+                ...SANS,
+                fontSize: 12,
+                fontWeight: 600,
+                color: T.actionBase,
+                background: "none",
+                border: "none",
+                padding: 0,
+                marginBottom: 6,
+                cursor: "pointer",
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 4,
+              }}
+            >
+              ← Back to Fund Dashboard
+            </button>
+          )}
           <div style={{ ...SANS, fontSize: 20, fontWeight: 700, color: T.textPrimary }}>
             Automated Fund Onboarding
           </div>
@@ -378,25 +406,49 @@ export function SecOnboardingView({
                 <strong>{batchSummary.total_tsr_documents}</strong> Share-Class TSRs built
               </div>
             </div>
-            {batchSummary.funds[0] && (
-              <button
-                onClick={() => onOpenSidewinder(batchSummary.funds[0].document_id)}
-                className="glow-btn"
-                style={{
-                  ...SANS,
-                  fontSize: 13,
-                  fontWeight: 700,
-                  padding: "10px 18px",
-                  borderRadius: 7,
-                  border: "none",
-                  background: T.actionBase,
-                  color: "#fff",
-                  cursor: "pointer",
-                }}
-              >
-                Open in Sidewinder →
-              </button>
-            )}
+            <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+              {onBackToDashboard && (
+                <button
+                  onClick={onBackToDashboard}
+                  style={{
+                    ...SANS,
+                    fontSize: 12.5,
+                    fontWeight: 700,
+                    padding: "9px 16px",
+                    borderRadius: 7,
+                    border: `1px solid ${T.okBorder}`,
+                    background: "#fff",
+                    color: T.textPrimary,
+                    cursor: "pointer",
+                  }}
+                >
+                  View on Fund Dashboard
+                </button>
+              )}
+              {batchSummary.funds[0] && (
+                <button
+                  onClick={() =>
+                    onOpenFundWorkspace
+                      ? onOpenFundWorkspace(batchSummary.funds[0].fund_id, "statements")
+                      : onOpenSidewinder(batchSummary.funds[0].document_id)
+                  }
+                  className="glow-btn"
+                  style={{
+                    ...SANS,
+                    fontSize: 12.5,
+                    fontWeight: 700,
+                    padding: "9px 16px",
+                    borderRadius: 7,
+                    border: "none",
+                    background: T.actionBase,
+                    color: "#fff",
+                    cursor: "pointer",
+                  }}
+                >
+                  Open Fund Workspace →
+                </button>
+              )}
+            </div>
           </div>
 
           <div
@@ -422,6 +474,7 @@ export function SecOnboardingView({
                           textTransform: "uppercase",
                           padding: "8px 12px",
                           textAlign: "left",
+                          whiteSpace: "nowrap",
                         }}
                       >
                         {h}
@@ -441,11 +494,11 @@ export function SecOnboardingView({
                         {f.fund_code} · {f.lifecycle_status}
                       </div>
                     </td>
-                    <td style={{ ...MONO, padding: "10px 12px", fontWeight: 600 }}>
+                    <td style={{ ...MONO, padding: "10px 12px", fontWeight: 600, whiteSpace: "nowrap" }}>
                       {f.statement_count}
                     </td>
-                    <td style={{ ...MONO, padding: "10px 12px" }}>
-                      {f.note_count} notes · {f.moniker_count} monikers
+                    <td style={{ ...MONO, padding: "10px 12px", whiteSpace: "nowrap" }}>
+                      {f.note_count} {f.note_count === 1 ? "note" : "notes"} · {f.moniker_count} monikers
                     </td>
                     <td style={{ padding: "10px 12px" }}>
                       {f.tsr_documents.length > 0 ? (
@@ -453,8 +506,12 @@ export function SecOnboardingView({
                           {f.tsr_documents.map((t) => (
                             <button
                               key={t.document_id}
-                              onClick={() => onOpenSidewinder(t.document_id)}
-                              title={`Open ${t.title} in Sidewinder`}
+                              onClick={() =>
+                                onOpenFundWorkspace
+                                  ? onOpenFundWorkspace(f.fund_id, "publishing", t.document_id)
+                                  : onOpenSidewinder(t.document_id)
+                              }
+                              title={`Open ${t.title} in Fund Publishing (Sidewinder)`}
                               style={{
                                 ...MONO,
                                 fontSize: 10,
@@ -477,22 +534,46 @@ export function SecOnboardingView({
                       )}
                     </td>
                     <td style={{ padding: "10px 12px", textAlign: "right", whiteSpace: "nowrap" }}>
-                      <button
-                        onClick={() => onOpenSidewinder(f.document_id)}
-                        style={{
-                          ...SANS,
-                          fontSize: 11,
-                          fontWeight: 700,
-                          padding: "6px 10px",
-                          borderRadius: 5,
-                          border: "none",
-                          background: T.actionBase,
-                          color: "#fff",
-                          cursor: "pointer",
-                        }}
-                      >
-                        Financial Report →
-                      </button>
+                      <div style={{ display: "inline-flex", gap: 6 }}>
+                        {onOpenFundWorkspace && (
+                          <button
+                            onClick={() => onOpenFundWorkspace(f.fund_id, "statements")}
+                            style={{
+                              ...SANS,
+                              fontSize: 11,
+                              fontWeight: 700,
+                              padding: "6px 10px",
+                              borderRadius: 5,
+                              border: `1px solid ${T.border}`,
+                              background: T.cardBg,
+                              color: T.textPrimary,
+                              cursor: "pointer",
+                            }}
+                          >
+                            Statements
+                          </button>
+                        )}
+                        <button
+                          onClick={() =>
+                            onOpenFundWorkspace
+                              ? onOpenFundWorkspace(f.fund_id, "publishing", f.document_id)
+                              : onOpenSidewinder(f.document_id)
+                          }
+                          style={{
+                            ...SANS,
+                            fontSize: 11,
+                            fontWeight: 700,
+                            padding: "6px 10px",
+                            borderRadius: 5,
+                            border: "none",
+                            background: T.actionBase,
+                            color: "#fff",
+                            cursor: "pointer",
+                          }}
+                        >
+                          Publish →
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -804,10 +885,11 @@ export function SecOnboardingView({
                             ...MONO,
                             fontSize: 10,
                             fontWeight: 700,
-                            padding: "3px 8px",
+                            padding: "2px 8px",
                             borderRadius: 4,
-                            background: T.actionBase,
-                            color: "#fff",
+                            background: T.actionBg,
+                            color: T.actionBase,
+                            border: "1px solid #bfdbfe",
                           }}
                         >
                           CONFIRM ONBOARDING

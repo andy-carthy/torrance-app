@@ -268,6 +268,7 @@ async def _persist_tsr_document(
     style_lib: StyleLibrary,
     tsr: ParsedTsrReport,
     form_type: str,
+    registration_form: str,
     cik10: str,
     accession_number: str,
 ) -> TsrDocumentRef:
@@ -329,6 +330,7 @@ async def _persist_tsr_document(
         "version": "1.0",
         "source": "sec_edgar_tsr",
         "sec_form": form_type,
+        "registration_form": registration_form,
         "cik": cik10,
         "accession_number": accession_number,
         "share_class": tsr.class_name,
@@ -373,6 +375,7 @@ async def _persist_imported_filing(
     raw_bytes: bytes,
     fund_section_index: int = 0,
     build_tsr: bool = False,
+    registration_form: str = "UNKNOWN",
     discovered: list[DiscoveredFundSection] | None = None,
     skip_storage_upload: bool = False,
 ) -> OnboardingSummaryResponse:
@@ -558,6 +561,7 @@ async def _persist_imported_filing(
         "version": "1.0",
         "source": "sec_edgar",
         "sec_form": form_type,
+        "registration_form": registration_form,
         "cik": cik10,
         "accession_number": accession_number,
         "fund_section_index": fund_section_index,
@@ -590,6 +594,7 @@ async def _persist_imported_filing(
             style_lib=style_lib,
             tsr=tsr,
             form_type=form_type,
+            registration_form=registration_form,
             cik10=cik10,
             accession_number=accession_number,
         )
@@ -896,6 +901,7 @@ async def import_sec_filing_batch(
             raw_bytes=raw_bytes,
             fund_section_index=fund_idx,
             build_tsr=build_tsr,
+            registration_form=reg_form,
             discovered=discovered,
             skip_storage_upload=(pos_idx > 0),
         )
@@ -970,7 +976,12 @@ async def import_sec_filing(
         ) from exc
 
     signals = detect_filing_html_signals(raw_bytes)
-    is_n1a = profile.registration_form == "N-1A" or bool(signals["has_tsr_item1"])
+    reg_form = (
+        profile.registration_form
+        if profile.registration_form != "UNKNOWN"
+        else signals["inferred_registration_form"]
+    )
+    is_n1a = reg_form == "N-1A" or bool(signals["has_tsr_item1"])
     build_tsr = body.build_tsr_per_class and is_n1a and target.filing_category == SecFilingCategory.N_CSR
 
     return await _persist_imported_filing(
@@ -989,6 +1000,7 @@ async def import_sec_filing(
         raw_bytes=raw_bytes,
         fund_section_index=body.fund_section_index,
         build_tsr=build_tsr,
+        registration_form=reg_form,
     )
 
 
@@ -1024,6 +1036,7 @@ async def import_sec_filing_html(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Uploaded file is empty")
 
     signals = detect_filing_html_signals(raw_bytes)
+    reg_form = str(signals["inferred_registration_form"])
     build_tsr = build_tsr_per_class and bool(signals["has_tsr_item1"]) and filing_category == SecFilingCategory.N_CSR
 
     filename = file.filename or "filing.htm"
@@ -1043,4 +1056,5 @@ async def import_sec_filing_html(
         raw_bytes=raw_bytes,
         fund_section_index=fund_section_index,
         build_tsr=build_tsr,
+        registration_form=reg_form,
     )

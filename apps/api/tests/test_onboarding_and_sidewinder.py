@@ -482,6 +482,33 @@ async def test_n1a_per_class_tsr_harvest_and_delete(api_client: AsyncClient) -> 
     assert tsr_pages.json()["page_count"] >= 1
     assert "<svg" in tsr_pages.json()["pages"][0]
 
+    # Verify enriched GET /funds and GET /funds/{fund_id}/workspace before deleting TSR
+    fund_id = summary["fund_id"]
+    funds_list = (await api_client.get("/api/v1/funds", headers=headers)).json()
+    assert len(funds_list) == 1
+    f_item = funds_list[0]
+    assert f_item["id"] == fund_id
+    assert f_item["cik"] == "0000842790"
+    assert f_item["sec_form"] == "N-CSRS"
+    assert f_item["registration_form"] == "N-1A"
+    assert f_item["latest_period_label"] == "August 31, 2026"
+    assert f_item["statement_count"] >= 1
+    assert f_item["note_count"] == 2
+    assert f_item["tsr_count"] == 2
+    assert f_item["document_count"] == 3
+    assert f_item["primary_document_id"] == summary["document_id"]
+    assert {sc["ticker"] for sc in f_item["share_classes"]} == {"SBFAX", "SBFRX"}
+
+    fund_ws_resp = await api_client.get(f"/api/v1/funds/{fund_id}/workspace", headers=headers)
+    assert fund_ws_resp.status_code == 200
+    fund_ws = fund_ws_resp.json()
+    assert fund_ws["fund"]["id"] == fund_id
+    assert len(fund_ws["periods"]) == 1
+    assert fund_ws["primary_document"]["id"] == summary["document_id"]
+    assert len(fund_ws["primary_document"]["statements"]) >= 1
+    assert len(fund_ws["primary_document"]["notes"]) == 2
+    assert len(fund_ws["documents"]) == 3
+
     # Verify DELETE removes the TSR document cleanly
     del_resp = await api_client.delete(
         f"/api/v1/sidewinder/documents/{tsr_doc_id}", headers=headers
@@ -492,4 +519,8 @@ async def test_n1a_per_class_tsr_harvest_and_delete(api_client: AsyncClient) -> 
     )
     assert gone_resp.status_code == 404
 
-
+    # Verify DELETE /funds/{fund_id} cleans up fund and all dependent statements/notes/documents
+    del_fund_resp = await api_client.delete(f"/api/v1/funds/{fund_id}", headers=headers)
+    assert del_fund_resp.status_code == 204
+    assert (await api_client.get(f"/api/v1/funds/{fund_id}", headers=headers)).status_code == 404
+    assert (await api_client.get("/api/v1/funds", headers=headers)).json() == []

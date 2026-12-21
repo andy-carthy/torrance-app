@@ -37,10 +37,9 @@ export function GlobalHeader({view, fund, currentUser, onToggleRole, onLogout, o
   return (
     <header style={{background:T.navyHeader,color:"#fff",padding:"0 16px",height:52,display:"flex",alignItems:"center",justifyContent:"space-between",gap:12,position:"sticky",top:0,zIndex:200,boxShadow:"0 1px 4px rgba(0,0,0,0.1)"}}>
       <div style={{display:"flex",alignItems:"center",gap:10,minWidth:0,flexShrink:1}}>
-        {/** TODO: FIX bug, when the user clicks on Torrance they should be briught to their default dasboard  */}
-        <div onClick={() => onGoToDashboard("dashboard")} style={{...SANS,fontWeight:700,fontSize:15,letterSpacing:"0.04em",cursor:"pointer",whiteSpace:"nowrap",flexShrink:0}}><span style={{color:T.actionBase}}>T</span>ORRANCE</div>
-        <div style={{width:1,height:20,background:"rgba(255,255,255,0.15)",flexShrink:0}}/>
-        <div style={{...SANS,fontSize:12,color:"rgba(255,255,255,0.75)",whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>
+        <div onClick={() => onGoToDashboard("dashboard")} style={{...SANS,fontWeight:700,fontSize:15,letterSpacing:"0.04em",cursor:"pointer",whiteSpace:"nowrap",flexShrink:0}}><span style={{color:"#93c5fd"}}>T</span>ORRANCE</div>
+        <div style={{width:1,height:20,background:"rgba(255,255,255,0.2)",flexShrink:0}}/>
+        <div style={{...SANS,fontSize:12,color:"#cbd5e1",whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>
           {view==="ingestion" && "Ingestion Status"}
           {view==="onboarding" && "SEC Onboarding"}
           {view==="sidewinder" && "Sidewinder"}
@@ -51,19 +50,13 @@ export function GlobalHeader({view, fund, currentUser, onToggleRole, onLogout, o
           {view==="data_exchange" && "Data Exchange Hub"}
           {view==="fund" && fund && <span style={{color:"#fff",fontWeight:600}}>{fund.name}</span> }
         </div>
-        <span style={{...SANS,fontSize:10.5,color:"rgba(255,255,255,0.78)",background:"rgba(0,0,0,0.22)",padding:"3px 8px",borderRadius:4, border:"1px solid rgba(255,255,255,0.1)", letterSpacing:"0.02em",whiteSpace:"nowrap",flexShrink:0}}>
+        <span style={{...SANS,fontSize:10.5,fontWeight:600,color:"#e2e8f0",background:"rgba(255,255,255,0.1)",padding:"3px 8px",borderRadius:4, border:"1px solid rgba(255,255,255,0.22)", letterSpacing:"0.02em",whiteSpace:"nowrap",flexShrink:0}}>
           Fever House · Slice 1
         </span>
       </div>
 
       <div style={{display:"flex",alignItems:"center",gap:6,flexShrink:0}}>
-      <button onClick={() => onGoToDashboard("onboarding")} style={{...SANS,fontSize:11.5,fontWeight:600,padding:"0 10px",height:26,borderRadius:6,cursor:"pointer",background:view==="onboarding"?T.actionBase:"rgba(255,255,255,0.1)",color:"#fff",border:"1px solid rgba(255,255,255,0.15)",display:"flex",alignItems:"center",gap:4,whiteSpace:"nowrap",transition:"all 0.2s"}}>
-              Onboarding
-            </button>
-      <button onClick={() => onGoToDashboard("sidewinder")} style={{...SANS,fontSize:11.5,fontWeight:600,padding:"0 10px",height:26,borderRadius:6,cursor:"pointer",background:view==="sidewinder"?T.actionBase:"rgba(255,255,255,0.1)",color:"#fff",border:"1px solid rgba(255,255,255,0.15)",display:"flex",alignItems:"center",gap:4,whiteSpace:"nowrap",transition:"all 0.2s"}}>
-              Sidewinder
-            </button>
-      <button onClick={() => onGoToDashboard("dashboard")} style={{...SANS,fontSize:11.5,fontWeight:600,padding:"0 10px",height:26,borderRadius:6,cursor:"pointer",background:view==="dashboard"?"rgba(255,255,255,0.2)":"rgba(255,255,255,0.1)",color:"#fff",border:"1px solid rgba(255,255,255,0.1)",display:"flex",alignItems:"center",gap:4,whiteSpace:"nowrap",transition:"all 0.2s"}} onMouseEnter={e=>e.currentTarget.style.background="rgba(255,255,255,0.2)"} onMouseLeave={e=>e.currentTarget.style.background=view==="dashboard"?"rgba(255,255,255,0.2)":"rgba(255,255,255,0.1)"}>
+      <button onClick={() => onGoToDashboard("dashboard")} style={{...SANS,fontSize:11.5,fontWeight:600,padding:"0 10px",height:26,borderRadius:6,cursor:"pointer",background:view==="dashboard"||view==="fund"||view==="onboarding"?T.actionBase:"rgba(255,255,255,0.1)",color:"#fff",border:"1px solid rgba(255,255,255,0.15)",display:"flex",alignItems:"center",gap:4,whiteSpace:"nowrap",transition:"all 0.2s"}}>
               Dashboard
             </button>
 
@@ -74,8 +67,7 @@ export function GlobalHeader({view, fund, currentUser, onToggleRole, onLogout, o
             
             {/* Invisible overlay catches clicks outside the menu to close it */}
             {hubOpen && <div style={{position:"fixed", inset:0, zIndex:299}} onClick={() => setHubOpen(false)} />}
-              {/** TODO: Add a button called dashboard before Daat Hub which brings user back to default dashboard view  */}
-              <button onClick={() => setHubOpen(!hubOpen)} style={{...SANS,fontSize:11.5,fontWeight:600,padding:"0 10px",height:26,borderRadius:6,cursor:"pointer",background:hubOpen?"rgba(255,255,255,0.2)":"rgba(255,255,255,0.1)",color:"#fff",border:"1px solid rgba(255,255,255,0.1)",display:"flex",alignItems:"center",gap:4,whiteSpace:"nowrap",transition:"all 0.2s", position:"relative", zIndex:300}}>
+              <button onClick={() => setHubOpen(!hubOpen)} style={{...SANS,fontSize:11.5,fontWeight:600,padding:"0 10px",height:26,borderRadius:6,cursor:"pointer",background:hubOpen||view==="ingestion"||view==="data_exchange"||view==="data_architecture"?"rgba(255,255,255,0.22)":"rgba(255,255,255,0.1)",color:"#fff",border:"1px solid rgba(255,255,255,0.1)",display:"flex",alignItems:"center",gap:4,whiteSpace:"nowrap",transition:"all 0.2s", position:"relative", zIndex:300}}>
               Data Hub {hubOpen ? "▲" : "▼"}
             </button>
             
@@ -103,11 +95,14 @@ export function GlobalHeader({view, fund, currentUser, onToggleRole, onLogout, o
           </div>
         )}
 
-  <button onClick={onGoToFilings} style={{...SANS,fontSize:11.5,fontWeight:600,padding:"0 10px",height:26,borderRadius:6,cursor:"pointer",background:"rgba(255,255,255,0.1)",color:"#fff",border:"1px solid rgba(255,255,255,0.1)",display:"flex",alignItems:"center",gap:4,whiteSpace:"nowrap",transition:"background 0.15s"}} onMouseEnter={e=>e.currentTarget.style.background="rgba(255,255,255,0.15)"} onMouseLeave={e=>e.currentTarget.style.background="rgba(255,255,255,0.1)"}>
+  <button onClick={onGoToFilings} style={{...SANS,fontSize:11.5,fontWeight:600,padding:"0 10px",height:26,borderRadius:6,cursor:"pointer",background:view==="filings"?T.actionBase:"rgba(255,255,255,0.1)",color:"#fff",border:"1px solid rgba(255,255,255,0.12)",display:"flex",alignItems:"center",gap:4,whiteSpace:"nowrap",transition:"background 0.15s"}}>
           Filings
         </button>
-        <button onClick={onGoToEntities} style={{...SANS,fontSize:11.5,fontWeight:600,padding:"0 10px",height:26,borderRadius:6,cursor:"pointer",background:"rgba(255,255,255,0.1)",color:"#fff",border:"1px solid rgba(255,255,255,0.1)",display:"flex",alignItems:"center",gap:4,whiteSpace:"nowrap",transition:"background 0.15s"}} onMouseEnter={e=>e.currentTarget.style.background="rgba(255,255,255,0.15)"} onMouseLeave={e=>e.currentTarget.style.background="rgba(255,255,255,0.1)"}>
+        <button onClick={onGoToEntities} style={{...SANS,fontSize:11.5,fontWeight:600,padding:"0 10px",height:26,borderRadius:6,cursor:"pointer",background:view==="entities"?T.actionBase:"rgba(255,255,255,0.1)",color:"#fff",border:"1px solid rgba(255,255,255,0.12)",display:"flex",alignItems:"center",gap:4,whiteSpace:"nowrap",transition:"background 0.15s"}}>
           Entities
+        </button>
+        <button onClick={() => onGoToDashboard("sidewinder")} style={{...SANS,fontSize:11.5,fontWeight:600,padding:"0 10px",height:26,borderRadius:6,cursor:"pointer",background:view==="sidewinder"?T.actionBase:"rgba(255,255,255,0.1)",color:"#fff",border:"1px solid rgba(255,255,255,0.15)",display:"flex",alignItems:"center",gap:4,whiteSpace:"nowrap",transition:"all 0.2s"}}>
+          Sidewinder
         </button>
         <span style={{...MONO,fontSize:11,fontWeight:600,padding:"0 8px",height:26,borderRadius:6,background:T.aiBase,color:"#fff",display:"flex",alignItems:"center",gap:4,whiteSpace:"nowrap",boxShadow:"0 1px 2px rgba(0,0,0,0.1)"}}>
           <span>✦</span>AI

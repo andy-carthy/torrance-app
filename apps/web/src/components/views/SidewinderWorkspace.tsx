@@ -8,9 +8,13 @@ type InspectorTab = "notes" | "statements" | "style" | "monikers";
 export function SidewinderWorkspace({
   initialDocumentId,
   onGoToOnboarding,
+  scopedFundId = null,
+  embedded = false,
 }: {
   initialDocumentId: string | null;
   onGoToOnboarding: () => void;
+  scopedFundId?: string | null;
+  embedded?: boolean;
 }) {
   const qc = useQueryClient();
   const [selectedDocId, setSelectedDocId] = useState<string | null>(initialDocumentId);
@@ -34,19 +38,37 @@ export function SidewinderWorkspace({
   }, [initialDocumentId]);
 
   const { data: docs = [], isLoading: docsLoading } = useQuery({
-    queryKey: ["sidewinder-docs"],
+    queryKey: ["sidewinder-docs", scopedFundId ?? "all"],
     queryFn: async () => {
-      const { data } = await apiClient.GET("/api/v1/sidewinder/documents");
+      const { data } = await apiClient.GET("/api/v1/sidewinder/documents", {
+        params: scopedFundId ? { query: { fund_id: scopedFundId } } : undefined,
+      });
       return data ?? [];
     },
   });
 
-  const uniqueFunds = Array.from(
-    new Map(docs.map((d) => [d.fund_id, d.fund_name])).entries()
-  );
+  const uniqueFunds = (() => {
+    const byId = new Map<string, { name: string; code: string }>();
+    docs.forEach((d) => {
+      if (!byId.has(d.fund_id)) byId.set(d.fund_id, { name: d.fund_name, code: d.fund_code });
+    });
+    const nameCounts = new Map<string, number>();
+    byId.forEach((v) => nameCounts.set(v.name, (nameCounts.get(v.name) ?? 0) + 1));
+    return Array.from(byId.entries()).map(([fid, v]) => [
+      fid,
+      (nameCounts.get(v.name) ?? 0) > 1 ? `${v.name} (${v.code})` : v.name,
+    ] as [string, string]);
+  })();
+
+  const formatDocTypeLabel = (dt: string) => {
+    if (dt === "SHAREHOLDER_REPORT") return "Shareholder Report";
+    if (dt === "PROSPECTUS") return "Prospectus";
+    if (dt === "FINANCIAL_STATEMENTS") return "Financial Statements";
+    return dt;
+  };
 
   const filteredDocs = docs.filter((d) => {
-    if (fundFilter !== "ALL" && d.fund_id !== fundFilter) return false;
+    if (!scopedFundId && fundFilter !== "ALL" && d.fund_id !== fundFilter) return false;
     if (docTypeFilter !== "ALL" && d.document_type !== docTypeFilter) return false;
     return true;
   });
@@ -117,6 +139,7 @@ export function SidewinderWorkspace({
       body: { title: noteTitle, body_template: noteBody },
     });
     await qc.invalidateQueries({ queryKey: ["sidewinder-doc", selectedDocId] });
+    if (scopedFundId) await qc.invalidateQueries({ queryKey: ["fund-workspace", scopedFundId] });
     await refetchPages();
     flashSaved("Note saved & pages re-rendered via Typst");
   };
@@ -128,6 +151,7 @@ export function SidewinderWorkspace({
       body: { tokens_json: styleDraft },
     });
     await qc.invalidateQueries({ queryKey: ["sidewinder-doc", selectedDocId] });
+    if (scopedFundId) await qc.invalidateQueries({ queryKey: ["fund-workspace", scopedFundId] });
     await refetchPages();
     flashSaved("Style Library updated & pages re-rendered");
   };
@@ -139,6 +163,7 @@ export function SidewinderWorkspace({
       body: { moniker_values: monikerDraft },
     });
     await qc.invalidateQueries({ queryKey: ["sidewinder-doc", selectedDocId] });
+    if (scopedFundId) await qc.invalidateQueries({ queryKey: ["fund-workspace", scopedFundId] });
     await refetchPages();
     flashSaved("Monikers updated across document");
   };
@@ -152,6 +177,8 @@ export function SidewinderWorkspace({
       });
       setSelectedDocId(null);
       await qc.invalidateQueries({ queryKey: ["sidewinder-docs"] });
+      await qc.invalidateQueries({ queryKey: ["funds"] });
+      if (scopedFundId) await qc.invalidateQueries({ queryKey: ["fund-workspace", scopedFundId] });
       flashSaved("Document removed");
     } finally {
       setDeletingDoc(false);
@@ -182,6 +209,8 @@ export function SidewinderWorkspace({
     }
   };
 
+  const containerHeight = embedded ? "100%" : "calc(100vh - 52px)";
+
   if (!docsLoading && docs.length === 0) {
     return (
       <div
@@ -190,7 +219,7 @@ export function SidewinderWorkspace({
           flexDirection: "column",
           alignItems: "center",
           justifyContent: "center",
-          height: "calc(100vh - 52px)",
+          height: containerHeight,
           padding: 32,
           textAlign: "center",
         }}
@@ -224,7 +253,7 @@ export function SidewinderWorkspace({
   }
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", height: "calc(100vh - 52px)" }}>
+    <div style={{ display: "flex", flexDirection: "column", height: containerHeight }}>
       {/* Top Toolbar */}
       <div
         style={{
@@ -235,15 +264,15 @@ export function SidewinderWorkspace({
           alignItems: "center",
           justifyContent: "space-between",
           gap: 10,
-          flexWrap: "wrap",
+          flexWrap: "nowrap",
           flexShrink: 0,
         }}
       >
-        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-          <span style={{ ...SANS, fontSize: 13.5, fontWeight: 700, color: T.textPrimary }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0, flex: 1 }}>
+          <span style={{ ...SANS, fontSize: 13, fontWeight: 700, color: T.textPrimary, whiteSpace: "nowrap", flexShrink: 0 }}>
             Sidewinder
           </span>
-          {uniqueFunds.length > 1 && (
+          {!scopedFundId && uniqueFunds.length > 1 && (
             <select
               value={fundFilter}
               onChange={(e) => setFundFilter(e.target.value)}
@@ -255,7 +284,8 @@ export function SidewinderWorkspace({
                 borderRadius: 6,
                 border: `1px solid ${T.border}`,
                 background: T.appBg,
-                maxWidth: 210,
+                maxWidth: 185,
+                flexShrink: 0,
               }}
             >
               <option value="ALL">All Funds ({uniqueFunds.length})</option>
@@ -277,6 +307,7 @@ export function SidewinderWorkspace({
               borderRadius: 6,
               border: `1px solid ${T.border}`,
               background: T.appBg,
+              flexShrink: 0,
             }}
           >
             <option value="ALL">All Types ({docs.length})</option>
@@ -287,20 +318,24 @@ export function SidewinderWorkspace({
           <select
             value={selectedDocId ?? ""}
             onChange={(e) => setSelectedDocId(e.target.value)}
+            title={filteredDocs.find((d) => d.id === selectedDocId)?.title}
             style={{
               ...SANS,
-              fontSize: 12,
+              fontSize: 11.5,
               fontWeight: 600,
-              padding: "5px 10px",
+              padding: "5px 8px",
               borderRadius: 6,
               border: `1px solid ${T.border}`,
-              minWidth: 260,
+              minWidth: 180,
+              flex: "1 1 240px",
               maxWidth: 420,
+              overflow: "hidden",
+              textOverflow: "ellipsis",
             }}
           >
             {filteredDocs.map((d) => (
               <option key={d.id} value={d.id}>
-                {d.fund_name} — {d.title} ({d.period_label})
+                {scopedFundId ? `${d.title} (${d.period_label})` : `${d.fund_name} — ${d.title} (${d.period_label})`}
               </option>
             ))}
           </select>
@@ -316,49 +351,31 @@ export function SidewinderWorkspace({
                 color: workspace.document_type === "TSR" ? T.okBase : T.aiBase,
                 border: `1px solid ${workspace.document_type === "TSR" ? T.okBorder : T.aiBorder}`,
                 whiteSpace: "nowrap",
+                flexShrink: 0,
               }}
             >
               {workspace.document_type === "TSR"
                 ? `TSR${workspace.share_class ? ` · ${workspace.share_class}` : ""}${workspace.ticker ? ` (${workspace.ticker})` : ""}`
-                : workspace.document_type}
+                : formatDocTypeLabel(workspace.document_type)}
             </span>
           )}
         </div>
 
-        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
           {savingMsg && (
-            <span style={{ ...SANS, fontSize: 11, fontWeight: 600, color: T.okBase }}>
+            <span style={{ ...SANS, fontSize: 11, fontWeight: 600, color: T.okBase, whiteSpace: "nowrap" }}>
               ✓ {savingMsg}
             </span>
           )}
-          <button
-            onClick={handleDeleteDoc}
-            disabled={deletingDoc || !selectedDocId}
-            title="Remove this document from Sidewinder"
-            style={{
-              ...SANS,
-              fontSize: 11,
-              fontWeight: 600,
-              padding: "5px 9px",
-              borderRadius: 5,
-              border: `1px solid ${T.border}`,
-              background: "#fff",
-              color: T.errorBase,
-              cursor: deletingDoc ? "wait" : "pointer",
-              whiteSpace: "nowrap",
-            }}
-          >
-            {deletingDoc ? "Removing..." : "Delete"}
-          </button>
           <div
             style={{
               display: "flex",
               alignItems: "center",
-              gap: 4,
+              gap: 3,
               background: T.appBg,
               border: `1px solid ${T.border}`,
               borderRadius: 6,
-              padding: "2px 6px",
+              padding: "2px 5px",
             }}
           >
             {[75, 100, 125].map((z) => (
@@ -369,7 +386,7 @@ export function SidewinderWorkspace({
                   ...MONO,
                   fontSize: 10,
                   fontWeight: zoom === z ? 700 : 500,
-                  padding: "3px 6px",
+                  padding: "3px 5px",
                   borderRadius: 4,
                   border: "none",
                   background: zoom === z ? T.cardBg : "transparent",
@@ -381,25 +398,45 @@ export function SidewinderWorkspace({
               </button>
             ))}
           </div>
-          <span style={{ ...MONO, fontSize: 11, color: T.textMuted }}>
-            {renderingPages ? "Compiling Typst..." : `${rendered?.page_count ?? 0} pages`}
+          <span style={{ ...MONO, fontSize: 11, color: T.textMuted, whiteSpace: "nowrap" }}>
+            {renderingPages ? "Compiling..." : `${rendered?.page_count ?? 0} ${rendered?.page_count === 1 ? "page" : "pages"}`}
           </span>
           <button
             onClick={handleDownloadPdf}
             disabled={downloadingPdf || !selectedDocId}
             style={{
               ...SANS,
-              fontSize: 12,
+              fontSize: 11.5,
               fontWeight: 700,
-              padding: "7px 14px",
+              padding: "6px 12px",
               borderRadius: 6,
               border: "none",
               background: T.actionBase,
               color: "#fff",
               cursor: downloadingPdf ? "wait" : "pointer",
+              whiteSpace: "nowrap",
             }}
           >
-            {downloadingPdf ? "Exporting PDF..." : "↓ Print PDF"}
+            {downloadingPdf ? "Exporting..." : "↓ Print PDF"}
+          </button>
+          <button
+            onClick={handleDeleteDoc}
+            disabled={deletingDoc || !selectedDocId}
+            title="Remove this document from Sidewinder"
+            style={{
+              ...SANS,
+              fontSize: 11,
+              fontWeight: 600,
+              padding: "5px 8px",
+              borderRadius: 5,
+              border: `1px solid ${T.border}`,
+              background: "#fff",
+              color: T.errorBase,
+              cursor: deletingDoc ? "wait" : "pointer",
+              whiteSpace: "nowrap",
+            }}
+          >
+            {deletingDoc ? "..." : "Delete"}
           </button>
         </div>
       </div>

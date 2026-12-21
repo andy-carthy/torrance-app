@@ -156,6 +156,8 @@ def _clean_text(text: str) -> str:
     text = html.unescape(text)
     text = text.replace("\xa0", " ").replace("\u200b", "").replace("\u2003", " ")
     text = re.sub(r"\s+", " ", text).strip()
+    text = re.sub(r"\(\s+", "(", text)
+    text = re.sub(r"\s+([),.;:])", r"\1", text)
     if text.endswith(" <"):
         text = text[:-2].strip()
     return text
@@ -1042,7 +1044,7 @@ def _split_headers_and_data(
 
     while idx < min(3, len(rows)) and len(rows[idx]) == 1:
         cell_txt = rows[idx][0]
-        low0 = cell_txt.lower()
+        low0 = cell_txt.lower().rstrip(": .")
         if any(
             low0 == sec or low0.startswith(sec + " ")
             for sec in (
@@ -1054,6 +1056,7 @@ def _split_headers_and_data(
                 "operations",
                 "distributions",
                 "capital share",
+                "net assets",
             )
         ):
             break
@@ -1125,6 +1128,12 @@ def _split_headers_and_data(
 
     if not cols[0] or cols[0].lower() in {"$", "%"}:
         cols[0] = "Line Item"
+    elif re.search(
+        r"net asset value|net investment income|beginning of period",
+        cols[0],
+        re.IGNORECASE,
+    ):
+        cols = ["Period / Share Class", *cols]
 
     subtitle = " · ".join(dict.fromkeys(subtitle_parts)) if subtitle_parts else None
     return cols[:max_cols], data_rows, subtitle
@@ -1180,16 +1189,19 @@ def _extract_statements(
                 canonical_title = f"Financial Highlights ({seen_types[stmt_type]})"
 
         row_cap = 35 if stmt_type == StatementType.SOI else 115
-        col_cap = 7 if stmt_type == StatementType.FINANCIAL_HIGHLIGHTS else 6
+        col_cap = 11 if stmt_type == StatementType.FINANCIAL_HIGHLIGHTS else 6
 
         col_counts = sorted(len(r) for r in rows[:40])
         p90_cols = col_counts[int(len(col_counts) * 0.9)] if col_counts else 2
         max_cols = max(2, min(p90_cols, col_cap))
 
         columns, data_rows, table_subtitle = _split_headers_and_data(rows, max_cols)
-        unit_scale, unit_label = _detect_unit_scale(
-            heading + " " + (table_subtitle or "") + " " + " ".join(" ".join(r) for r in rows[:3])
-        )
+        if stmt_type == StatementType.FINANCIAL_HIGHLIGHTS:
+            unit_scale, unit_label = 1, "Per share data & ratios"
+        else:
+            unit_scale, unit_label = _detect_unit_scale(
+                heading + " " + (table_subtitle or "") + " " + " ".join(" ".join(r) for r in rows[:3])
+            )
 
         # Build crisp subtitle from period/context headings + detected reporting scale
         sub_parts: list[str] = []
@@ -1341,30 +1353,34 @@ def _extract_statements(
 
 
 def _categorize_note(title: str, body: str) -> str:
-    txt = (title + " " + body[:350]).lower()
-    if any(k in txt for k in ("organization", "basis of presentation", "registered under the investment company")):
-        return "Organization"
-    if any(k in txt for k in ("various inputs", "fair value", "level 1", "level 2", "valuation inputs")):
-        return "Fair Value Measurements"
-    if any(k in txt for k in ("significant accounting", "security valuation", "investment valuation")):
-        return "Significant Accounting Policies"
-    if any(k in txt for k in ("future", "swap", "derivative", "option", "forward")):
-        return "Derivatives & Hedging"
-    if any(k in txt for k in ("subsequent event", "management has determined that no events")):
-        return "Subsequent Events"
-    if any(k in txt for k in ("operating segment", "chief operating decision")):
-        return "Operating Segments"
-    if any(k in txt for k in ("service agreement", "advisory", "management fee", "affiliate", "related part", "central fund")):
-        return "Advisory Fees & Related Parties"
-    if any(k in txt for k in ("tax", "unrealized appreciation", "distribution", "regulated investment company")):
-        return "Taxes & Distributions"
-    if any(k in txt for k in ("securities lending", "security lending", "line of credit", "credit facilit", "interfund")):
-        return "Securities Lending & Credit"
-    if any(k in txt for k in ("capital share", "share transaction", "purchases and sales", "investment transaction", "purchases of investment")):
-        return "Portfolio & Capital Activity"
-    if any(k in txt for k in ("market disruption", "risk", "uncertaint", "concentration", "expense reduction")):
-        return "Risks & Other Disclosures"
-    return "General Disclosures"
+    def _match(txt: str) -> str | None:
+        if any(k in txt for k in ("trustee", "officer", "director", "board of trustees")):
+            return "Governance & Trustees"
+        if any(k in txt for k in ("tax", "unrealized appreciation", "regulated investment company")):
+            return "Taxes & Distributions"
+        if any(k in txt for k in ("organization", "basis of presentation", "registered under the investment company")):
+            return "Organization"
+        if any(k in txt for k in ("various inputs", "fair value", "level 1", "level 2", "valuation inputs")):
+            return "Fair Value Measurements"
+        if any(k in txt for k in ("significant accounting", "security valuation", "investment valuation")):
+            return "Significant Accounting Policies"
+        if any(k in txt for k in ("service agreement", "advisory", "management fee", "affiliate", "related part", "central fund")):
+            return "Advisory Fees & Related Parties"
+        if any(k in txt for k in ("securities lending", "security lending", "line of credit", "credit facilit", "interfund", "borrowing")):
+            return "Securities Lending & Credit"
+        if any(k in txt for k in ("derivative", "swap", "future", "option", "forward", "hedg")):
+            return "Derivatives & Hedging"
+        if any(k in txt for k in ("subsequent event", "management has determined that no events")):
+            return "Subsequent Events"
+        if any(k in txt for k in ("operating segment", "chief operating decision")):
+            return "Operating Segments"
+        if any(k in txt for k in ("capital share", "share transaction", "purchases and sales", "investment transaction", "purchases of investment")):
+            return "Portfolio & Capital Activity"
+        if any(k in txt for k in ("market disruption", "risk", "uncertaint", "concentration", "expense reduction")):
+            return "Risks & Other Disclosures"
+        return None
+
+    return _match(title.lower()) or _match(body[:350].lower()) or "General Disclosures"
 
 
 def _infer_note_title(marker: str, remainder: str, body: str) -> str:

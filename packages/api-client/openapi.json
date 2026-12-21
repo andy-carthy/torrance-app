@@ -659,6 +659,17 @@
             "title": "Base Currency",
             "type": "string"
           },
+          "cik": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cik"
+          },
           "client_name": {
             "title": "Client Name",
             "type": "string"
@@ -667,6 +678,11 @@
             "format": "date-time",
             "title": "Created At",
             "type": "string"
+          },
+          "document_count": {
+            "default": 0,
+            "title": "Document Count",
+            "type": "integer"
           },
           "fund_code": {
             "title": "Fund Code",
@@ -681,6 +697,51 @@
             "title": "Id",
             "type": "string"
           },
+          "latest_period_end": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Period End"
+          },
+          "latest_period_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Period Id"
+          },
+          "latest_period_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Period Label"
+          },
+          "latest_period_status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PeriodStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "lifecycle_status": {
             "$ref": "#/components/schemas/FundLifecycleStatus"
           },
@@ -692,8 +753,54 @@
             "title": "Net Assets",
             "type": "string"
           },
+          "note_count": {
+            "default": 0,
+            "title": "Note Count",
+            "type": "integer"
+          },
+          "periods": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Periods",
+            "type": "array"
+          },
+          "primary_document_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary Document Id"
+          },
           "publishing_mode": {
             "$ref": "#/components/schemas/PublishingMode"
+          },
+          "registration_form": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Registration Form"
+          },
+          "sec_form": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sec Form"
           },
           "series": {
             "anyOf": [
@@ -706,10 +813,27 @@
             ],
             "title": "Series"
           },
+          "share_classes": {
+            "items": {
+              "$ref": "#/components/schemas/FundShareClassSummary"
+            },
+            "title": "Share Classes",
+            "type": "array"
+          },
+          "statement_count": {
+            "default": 0,
+            "title": "Statement Count",
+            "type": "integer"
+          },
           "tenant_id": {
             "format": "uuid",
             "title": "Tenant Id",
             "type": "string"
+          },
+          "tsr_count": {
+            "default": 0,
+            "title": "Tsr Count",
+            "type": "integer"
           },
           "updated_at": {
             "format": "date-time",
@@ -733,6 +857,97 @@
           "updated_at"
         ],
         "title": "FundResponse",
+        "type": "object"
+      },
+      "FundShareClassSummary": {
+        "properties": {
+          "class_name": {
+            "title": "Class Name",
+            "type": "string"
+          },
+          "cost_per_10k": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Per 10K"
+          },
+          "expense_ratio": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expense Ratio"
+          },
+          "ticker": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ticker"
+          },
+          "tsr_document_id": {
+            "format": "uuid",
+            "title": "Tsr Document Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "class_name",
+          "tsr_document_id"
+        ],
+        "title": "FundShareClassSummary",
+        "type": "object"
+      },
+      "FundWorkspaceResponse": {
+        "properties": {
+          "documents": {
+            "items": {
+              "$ref": "#/components/schemas/DocumentListItem"
+            },
+            "title": "Documents",
+            "type": "array"
+          },
+          "fund": {
+            "$ref": "#/components/schemas/FundResponse"
+          },
+          "periods": {
+            "items": {
+              "$ref": "#/components/schemas/ReportingPeriodResponse"
+            },
+            "title": "Periods",
+            "type": "array"
+          },
+          "primary_document": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DocumentWorkspaceResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "fund",
+          "periods",
+          "primary_document",
+          "documents"
+        ],
+        "title": "FundWorkspaceResponse",
         "type": "object"
       },
       "HTTPValidationError": {
@@ -2079,6 +2294,45 @@
       }
     },
     "/api/v1/funds/{fund_id}": {
+      "delete": {
+        "operationId": "deleteFund",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "fund_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Fund Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Delete Fund",
+        "tags": [
+          "funds"
+        ]
+      },
       "get": {
         "operationId": "getFund",
         "parameters": [
@@ -2229,6 +2483,55 @@
           }
         ],
         "summary": "Create Fund Period",
+        "tags": [
+          "funds"
+        ]
+      }
+    },
+    "/api/v1/funds/{fund_id}/workspace": {
+      "get": {
+        "description": "Return full fund workspace: enriched fund, periods, primary Financial Report/Prospectus, and all Sidewinder docs (incl. TSRs).",
+        "operationId": "getFundWorkspace",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "fund_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Fund Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FundWorkspaceResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Fund Workspace",
         "tags": [
           "funds"
         ]

@@ -4,9 +4,36 @@ import { AI_FOOTNOTES } from '../../data/aiData';
 import { WORKPAPER_TEMPLATES } from '../../data/workpapers';
 import { FieldLabel } from '../primitives/Card';
 import { fmtUSD } from '../../utils/formatters';
+import { RealFootnoteEditorView } from './RealFootnoteEditorView';
 import type { FundSeed, WorkpaperTemplate } from '../../types';
+import type { ApiDocumentWorkspaceResponse } from '../../lib/fundMapper';
 
-export function FootnoteEditorTab({ fund, FS_DYNAMIC = null, templates = WORKPAPER_TEMPLATES }: { fund?: any; FS_DYNAMIC?: any; templates?: any[] }) {
+export function FootnoteEditorTab({
+  fund,
+  FS_DYNAMIC = null,
+  templates = WORKPAPER_TEMPLATES,
+  realPrimaryDocument = null,
+  realLoading = false,
+  onOpenPublishing,
+}: {
+  fund?: any;
+  FS_DYNAMIC?: any;
+  templates?: any[];
+  realPrimaryDocument?: ApiDocumentWorkspaceResponse | null;
+  realLoading?: boolean;
+  onOpenPublishing?: () => void;
+}) {
+  if (fund?.isRealBackend) {
+    return (
+      <RealFootnoteEditorView
+        fund={fund}
+        primaryDocument={realPrimaryDocument}
+        loading={realLoading}
+        onOpenPublishing={onOpenPublishing}
+      />
+    );
+  }
+
   const [footnotes,setFootnotes]=useState(AI_FOOTNOTES);
   const [activeId,setActiveId]=useState("fn-1");
   const [editContent,setEditContent]=useState({});

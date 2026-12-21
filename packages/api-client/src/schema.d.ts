@@ -101,7 +101,8 @@ export interface paths {
         get: operations["getFund"];
         put?: never;
         post?: never;
-        delete?: never;
+        /** Delete Fund */
+        delete: operations["deleteFund"];
         options?: never;
         head?: never;
         patch?: never;
@@ -119,6 +120,26 @@ export interface paths {
         put?: never;
         /** Create Fund Period */
         post: operations["createFundPeriod"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/funds/{fund_id}/workspace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Fund Workspace
+         * @description Return full fund workspace: enriched fund, periods, primary Financial Report/Prospectus, and all Sidewinder docs (incl. TSRs).
+         */
+        get: operations["getFundWorkspace"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -611,6 +632,8 @@ export interface components {
         FundResponse: {
             /** Base Currency */
             base_currency: string;
+            /** Cik */
+            cik?: string | null;
             /** Client Name */
             client_name: string;
             /**
@@ -618,6 +641,11 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /**
+             * Document Count
+             * @default 0
+             */
+            document_count: number;
             /** Fund Code */
             fund_code: string;
             /** Fund Type */
@@ -627,24 +655,81 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            /** Latest Period End */
+            latest_period_end?: string | null;
+            /** Latest Period Id */
+            latest_period_id?: string | null;
+            /** Latest Period Label */
+            latest_period_label?: string | null;
+            latest_period_status?: components["schemas"]["PeriodStatus"] | null;
             lifecycle_status: components["schemas"]["FundLifecycleStatus"];
             /** Name */
             name: string;
             /** Net Assets */
             net_assets: string;
+            /**
+             * Note Count
+             * @default 0
+             */
+            note_count: number;
+            /** Periods */
+            periods?: string[];
+            /** Primary Document Id */
+            primary_document_id?: string | null;
             publishing_mode: components["schemas"]["PublishingMode"];
+            /** Registration Form */
+            registration_form?: string | null;
+            /** Sec Form */
+            sec_form?: string | null;
             /** Series */
             series: string | null;
+            /** Share Classes */
+            share_classes?: components["schemas"]["FundShareClassSummary"][];
+            /**
+             * Statement Count
+             * @default 0
+             */
+            statement_count: number;
             /**
              * Tenant Id
              * Format: uuid
              */
             tenant_id: string;
             /**
+             * Tsr Count
+             * @default 0
+             */
+            tsr_count: number;
+            /**
              * Updated At
              * Format: date-time
              */
             updated_at: string;
+        };
+        /** FundShareClassSummary */
+        FundShareClassSummary: {
+            /** Class Name */
+            class_name: string;
+            /** Cost Per 10K */
+            cost_per_10k?: string | null;
+            /** Expense Ratio */
+            expense_ratio?: string | null;
+            /** Ticker */
+            ticker?: string | null;
+            /**
+             * Tsr Document Id
+             * Format: uuid
+             */
+            tsr_document_id: string;
+        };
+        /** FundWorkspaceResponse */
+        FundWorkspaceResponse: {
+            /** Documents */
+            documents: components["schemas"]["DocumentListItem"][];
+            fund: components["schemas"]["FundResponse"];
+            /** Periods */
+            periods: components["schemas"]["ReportingPeriodResponse"][];
+            primary_document: components["schemas"]["DocumentWorkspaceResponse"] | null;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -1314,6 +1399,35 @@ export interface operations {
             };
         };
     };
+    deleteFund: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                fund_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     listFundPeriods: {
         parameters: {
             query?: never;
@@ -1367,6 +1481,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReportingPeriodResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getFundWorkspace: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                fund_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FundWorkspaceResponse"];
                 };
             };
             /** @description Validation Error */

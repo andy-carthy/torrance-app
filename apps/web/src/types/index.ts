@@ -7,6 +7,14 @@ export interface TeamMember {
   isController: boolean;
 }
 
+export interface FundShareClassSummary {
+  class_name: string;
+  ticker?: string | null;
+  expense_ratio?: string | null;
+  cost_per_10k?: string | null;
+  tsr_document_id: string;
+}
+
 export interface FundSeed {
   fund_id: string;
   name: string;
@@ -19,6 +27,21 @@ export interface FundSeed {
   assignedTo: string;
   fundType: string;
   requiredFilings: string[];
+  // Real backend (PostgreSQL) metadata when authenticated against Torrance API
+  isRealBackend?: boolean;
+  dbId?: string;
+  lifecycleStatus?: string;
+  publishingMode?: string;
+  cik?: string | null;
+  secForm?: string | null;
+  registrationForm?: string | null;
+  statementCount?: number;
+  noteCount?: number;
+  documentCount?: number;
+  tsrCount?: number;
+  primaryDocumentId?: string | null;
+  periods?: string[];
+  shareClasses?: FundShareClassSummary[];
 }
 
 export interface ThreadMessage {

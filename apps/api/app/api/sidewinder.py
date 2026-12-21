@@ -184,15 +184,18 @@ async def _load_document_bundle(
                 .order_by(Statement.display_order)
             )
         ).scalars().all()
+        all_lines = (
+            await session.execute(
+                select(StatementLine)
+                .where(StatementLine.statement_id.in_([s.id for s in stmts]))
+                .order_by(StatementLine.statement_id, StatementLine.row_order)
+            )
+        ).scalars().all()
+        lines_by_stmt: dict[UUID, list[StatementLine]] = {}
+        for ln in all_lines:
+            lines_by_stmt.setdefault(ln.statement_id, []).append(ln)
         for s in stmts:
-            lines = (
-                await session.execute(
-                    select(StatementLine)
-                    .where(StatementLine.statement_id == s.id)
-                    .order_by(StatementLine.row_order)
-                )
-            ).scalars().all()
-            stmt_pairs.append((s, list(lines)))
+            stmt_pairs.append((s, lines_by_stmt.get(s.id, [])))
 
     note_ids = [UUID(nid) for nid in doc.ir_json.get("note_ids", [])]
     notes: list[SidewinderNote] = []
@@ -208,6 +211,44 @@ async def _load_document_bundle(
         )
 
     return doc, fund, period_label, style, stmt_pairs, notes
+
+
+async def build_document_workspace_response(
+    session: AsyncSession, document_id: UUID
+) -> DocumentWorkspaceResponse:
+    doc, fund, period_label, style, stmt_pairs, notes = await _load_document_bundle(
+        session, document_id
+    )
+    return DocumentWorkspaceResponse(
+        id=doc.id,
+        fund_id=fund.id,
+        fund_name=fund.name,
+        fund_code=fund.fund_code,
+        period_label=period_label,
+        title=doc.title,
+        document_type=SidewinderDocumentType(doc.document_type),
+        status=SidewinderDocumentStatus(doc.status),
+        sec_form=doc.ir_json.get("sec_form"),
+        share_class=doc.ir_json.get("share_class"),
+        ticker=doc.ir_json.get("ticker"),
+        moniker_values=dict(doc.moniker_values_json),
+        style_library=StyleLibraryResponse.model_validate(style),
+        statements=[
+            StatementResponse(
+                id=s.id,
+                statement_type=s.statement_type,
+                title=s.title,
+                subtitle=s.subtitle,
+                source_type=s.source_type,
+                columns_json=list(s.columns_json),
+                display_order=s.display_order,
+                lines=[StatementLineResponse.model_validate(ln) for ln in lines],
+            )
+            for s, lines in stmt_pairs
+        ],
+        notes=[NoteResponse.model_validate(n) for n in notes],
+        updated_at=doc.updated_at,
+    )
 
 
 def _compile_source_from_bundle(
@@ -315,39 +356,7 @@ async def get_document(
     _principal: AuthenticatedPrincipal = Depends(get_current_principal),
     session: AsyncSession = Depends(get_db_session),
 ) -> DocumentWorkspaceResponse:
-    doc, fund, period_label, style, stmt_pairs, notes = await _load_document_bundle(
-        session, document_id
-    )
-    return DocumentWorkspaceResponse(
-        id=doc.id,
-        fund_id=fund.id,
-        fund_name=fund.name,
-        fund_code=fund.fund_code,
-        period_label=period_label,
-        title=doc.title,
-        document_type=SidewinderDocumentType(doc.document_type),
-        status=SidewinderDocumentStatus(doc.status),
-        sec_form=doc.ir_json.get("sec_form"),
-        share_class=doc.ir_json.get("share_class"),
-        ticker=doc.ir_json.get("ticker"),
-        moniker_values=dict(doc.moniker_values_json),
-        style_library=StyleLibraryResponse.model_validate(style),
-        statements=[
-            StatementResponse(
-                id=s.id,
-                statement_type=s.statement_type,
-                title=s.title,
-                subtitle=s.subtitle,
-                source_type=s.source_type,
-                columns_json=list(s.columns_json),
-                display_order=s.display_order,
-                lines=[StatementLineResponse.model_validate(ln) for ln in lines],
-            )
-            for s, lines in stmt_pairs
-        ],
-        notes=[NoteResponse.model_validate(n) for n in notes],
-        updated_at=doc.updated_at,
-    )
+    return await build_document_workspace_response(session, document_id)
 
 
 @router.delete(

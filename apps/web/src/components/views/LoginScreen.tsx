@@ -59,7 +59,9 @@ export function LoginScreen({
             ? String((apiErr as any).detail)
             : response?.status === 401
               ? "Invalid email or password."
-              : "Unable to sign in. Ensure the Torrance API is running.";
+              : response?.status === 403
+                ? "Access denied for this account. Contact your workspace administrator."
+                : "Unable to sign in. Ensure the Torrance API is running.";
         if (detail.toLowerCase().includes("mfa")) {
           setStep("mfa");
           setError(totpCode ? detail : "");
@@ -71,7 +73,7 @@ export function LoginScreen({
 
       setStoredAccessToken(data.access_token);
       const principal = data.principal as AuthPrincipal;
-      const targetView = principal.role === "auditor" ? "auditor_portal" : "onboarding";
+      const targetView = principal.role === "auditor" ? "auditor_portal" : "dashboard";
       onRealLogin(principal, targetView);
     } catch {
       setError("Cannot reach Torrance API (/api/v1/auth/login). Start the API or use Offline Prototype Mode.");
@@ -153,7 +155,7 @@ export function LoginScreen({
                   autoFocus
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="andycarthy@gmail.com"
+                  placeholder="name@firm.com"
                   style={{
                     width: "100%",
                     padding: "10px 14px",

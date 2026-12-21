@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { FundSeed, Exception, ApprovalRecord, Filing, IngestionFeed } from "./types";
 
 // Theme
@@ -50,15 +51,30 @@ import { SchemaStudioView } from "./components/views/SchemaStudioView";
 import { SecOnboardingView } from "./components/views/SecOnboardingView";
 import { SidewinderWorkspace } from "./components/views/SidewinderWorkspace";
 import { apiClient, getStoredAccessToken, setStoredAccessToken } from "./lib/api";
+import { mapApiFundToFundSeed } from "./lib/fundMapper";
 
 export default function App() {
+  const qc = useQueryClient();
   const [view, setView] = useState("login");
   const [selectedFund, setSelectedFund] = useState<FundSeed | null>(null);
+  const [selectedFundTab, setSelectedFundTab] = useState<string | null>(null);
+  const [selectedFundDocId, setSelectedFundDocId] = useState<string | null>(null);
   const [showAIToast, setShowAIToast] = useState(false);
   const [showAiSettings, setShowAiSettings] = useState(false);
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [realPrincipal, setRealPrincipal] = useState<AuthPrincipal | null>(null);
   const [activeSidewinderDocId, setActiveSidewinderDocId] = useState<string | null>(null);
+
+  const isRealMode = Boolean(realPrincipal);
+
+  const { data: realFunds = [], isLoading: realFundsLoading } = useQuery<FundSeed[]>({
+    queryKey: ["funds"],
+    enabled: isRealMode,
+    queryFn: async () => {
+      const { data } = await apiClient.GET("/api/v1/funds");
+      return (data ?? []).map(mapApiFundToFundSeed);
+    },
+  });
 
   const [fundState, setFundState] = useState<Record<string, Exception[]>>(()=>{
     const s: Record<string, Exception[]> = {};
@@ -150,8 +166,15 @@ export default function App() {
 
   };
 
+  const activeFunds = isRealMode ? realFunds : fundSeeds;
+  const activeFundState = useMemo(() => (isRealMode ? {} : fundState), [isRealMode, fundState]);
+  const activeApprovalState = useMemo(
+    () => (isRealMode ? {} : approvalState),
+    [isRealMode, approvalState]
+  );
+
   const getStats = useCallback((fund: FundSeed) => {
-    const excs = fundState[fund.fund_id] || [];
+    const excs = activeFundState[fund.fund_id] || [];
     return {
       total: excs.length,
       resolved: excs.filter(e => e.status === "resolved").length,
@@ -159,9 +182,9 @@ export default function App() {
       warnings: excs.filter(e => e.severity === "warning" && e.status === "open").length,
       status: excs.filter(e => e.severity === "error" && e.status === "open").length === 0 ? "READY" : "BLOCKED"
     };
-  }, [fundState]);
+  }, [activeFundState]);
 
-  const blockedFundsList = useMemo(() => fundSeeds.filter(f => getStats(f).status === "BLOCKED"), [fundSeeds, getStats]);
+  const blockedFundsList = useMemo(() => activeFunds.filter(f => getStats(f).status === "BLOCKED"), [activeFunds, getStats]);
 
   const currentUser = useMemo(() => {
     if (realPrincipal) {
@@ -191,7 +214,7 @@ export default function App() {
       if (data) {
         const principal = data as AuthPrincipal;
         setRealPrincipal(principal);
-        setView((prev) => (prev === "login" ? "onboarding" : prev));
+        setView((prev) => (prev === "login" ? "dashboard" : prev));
       } else {
         setStoredAccessToken(null);
       }
@@ -213,8 +236,54 @@ export default function App() {
   const [demoToast, setDemoToast] = useState<string | null>(null);
   const demoRunningRef = useRef(false);
 
+  const handleOpenFund = useCallback((fund: FundSeed, tab?: string, docId?: string) => {
+    setSelectedFund(fund);
+    setSelectedFundTab(tab ?? null);
+    setSelectedFundDocId(docId ?? null);
+    setView("fund");
+  }, []);
+
+  const handleOpenFundByDbId = useCallback(
+    async (fundDbId: string, tab?: string, docId?: string) => {
+      let target = realFunds.find((f) => f.dbId === fundDbId) ?? null;
+      if (!target) {
+        const { data } = await apiClient.GET("/api/v1/funds/{fund_id}", {
+          params: { path: { fund_id: fundDbId } },
+        });
+        if (data) {
+          target = mapApiFundToFundSeed(data);
+        }
+      }
+      if (target) {
+        handleOpenFund(target, tab, docId);
+      } else if (docId) {
+        setActiveSidewinderDocId(docId);
+        setSelectedFund(null);
+        setView("sidewinder");
+      }
+    },
+    [realFunds, handleOpenFund]
+  );
+
+  const handleDeleteFund = useCallback(
+    async (fund: FundSeed) => {
+      if (!fund.dbId) return;
+      await apiClient.DELETE("/api/v1/funds/{fund_id}", {
+        params: { path: { fund_id: fund.dbId } },
+      });
+      if (selectedFund?.dbId === fund.dbId) {
+        setSelectedFund(null);
+      }
+      await qc.invalidateQueries({ queryKey: ["funds"] });
+      await qc.invalidateQueries({ queryKey: ["sidewinder-docs"] });
+    },
+    [qc, selectedFund]
+  );
+
   const handleGoToDashboard = (target = "dashboard") => {
     setSelectedFund(null);
+    setSelectedFundTab(null);
+    setSelectedFundDocId(null);
     if (target === "inbox") {
       setDashSubView("inbox");
       setView("dashboard");
@@ -231,19 +300,19 @@ export default function App() {
   // Dynamic Notification Engine
   const notifications = useMemo(() => {
     const notifs: any[] = [];
-    if (!currentUser) return notifs;
+    if (!currentUser || isRealMode) return notifs;
 
     if (currentUser.isController) {
-      fundSeeds.forEach(f => {
-        const approv = approvalState[f.fund_id];
+      activeFunds.forEach(f => {
+        const approv = activeApprovalState[f.fund_id];
         if (approv?.status === "review_pending") {
           notifs.push({ id: `rev-${f.fund_id}`, type: "review", fund: f, title: "Review Required", message: `${f.name} was submitted for your sign-off.`, time: approv.submittedAt || "Just now", icon: "✓", color: T.okBase, bg: T.okBg });
         }
       });
     }
 
-    Object.entries(fundState).forEach(([fid, excs]) => {
-      const fund = fundSeeds.find(f => f.fund_id === fid);
+    Object.entries(activeFundState).forEach(([fid, excs]) => {
+      const fund = activeFunds.find(f => f.fund_id === fid);
       if (!fund) return;
 
       excs.forEach(exc => {
@@ -263,7 +332,7 @@ export default function App() {
     });
 
     return notifs.reverse();
-  }, [fundState, approvalState, fundSeeds, currentUser]);
+  }, [activeFundState, activeApprovalState, activeFunds, currentUser, isRealMode]);
 
   const handleLogin = (uid: string, targetView: string) => {
     setRealPrincipal(null);
@@ -281,13 +350,16 @@ export default function App() {
     setRealPrincipal(null);
     setCurrentUserId(null);
     setSelectedFund(null);
+    setSelectedFundTab(null);
+    setSelectedFundDocId(null);
+    qc.clear();
     setView("login");
   };
   const handleGoToIngestion = () => { setSelectedFund(null); setView("ingestion"); };
 
   const handleGoToExceptions = (fundId: string) => {
-    const targetFund = fundSeeds.find(f => f.fund_id === fundId);
-    if (targetFund) { setSelectedFund(targetFund); setView("fund"); }
+    const targetFund = activeFunds.find(f => f.fund_id === fundId);
+    if (targetFund) { handleOpenFund(targetFund); }
   };
 
   const handleViewClientExceptions = (clientName: string) => {
@@ -318,16 +390,16 @@ export default function App() {
     if (!fid) return [];
     if (fid.startsWith("CLIENT-")) {
       const clientName = fid.replace("CLIENT-", "");
-      const clientFunds = fundSeeds.filter(f => f.client === clientName);
+      const clientFunds = activeFunds.filter(f => f.client === clientName);
       let allExcs: Exception[] = [];
       clientFunds.forEach(f => {
-        const excs = fundState[f.fund_id] || [];
+        const excs = activeFundState[f.fund_id] || [];
         const mapped = excs.map(e => ({ ...e, title: `[${f.name}] ${e.title}` }));
         allExcs = [...allExcs, ...mapped];
       });
       return allExcs;
     }
-    return fundState[fid] || [];
+    return activeFundState[fid] || [];
   };
 
   const getRealFid = (prev: Record<string, Exception[]>, fid: string, excId: string): string => {
@@ -519,24 +591,91 @@ export default function App() {
         onGoToDashboard={handleGoToDashboard}
         streak={streak}
         notificationCount={notifications.length}
-        fundState={fundState}
-        fundSeeds={FUNDS_SEED}
+        fundState={activeFundState}
+        fundSeeds={activeFunds}
       />
-      {view==="onboarding"&&!selectedFund&&<SecOnboardingView onOpenSidewinder={(docId)=>{ setActiveSidewinderDocId(docId); setView("sidewinder"); }} />}
+      {view==="onboarding"&&!selectedFund&&(
+        <SecOnboardingView
+          onOpenSidewinder={(docId)=>{ setActiveSidewinderDocId(docId); setView("sidewinder"); }}
+          onBackToDashboard={()=>handleGoToDashboard("dashboard")}
+          onOpenFundWorkspace={(fundDbId, tab, docId)=>handleOpenFundByDbId(fundDbId, tab, docId)}
+        />
+      )}
       {view==="sidewinder"&&!selectedFund&&<SidewinderWorkspace initialDocumentId={activeSidewinderDocId} onGoToOnboarding={()=>setView("onboarding")} />}
       {view==="ingestion"&&!selectedFund&&<IngestionStatusWidget feeds={feeds} setFeeds={setFeeds} currentUser={currentUser} onGoToDashboard={()=>{setView("dashboard");}} onOpenMapping={session=>setMappingSession(session)} onGoToExceptions={handleGoToExceptions} setView={setView}/>}
       {view === "schemas" && <SchemaRegistryView onBack={() => setView("ingestion")} onOpenStudio={(id) => { setActiveSchema(id); setView("schema_studio"); }} />}
       {view === "schema_studio" && <SchemaStudioView schemaId={activeSchema} onBack={() => setView("schemas")} />}
       {view==="filings"&&!selectedFund&&<BeverleyFilingTracker filings={filings} setFilings={setFilings} onGoToDashboard={()=>{setView("dashboard");}} />}
       {view==="audit_logs"&&!selectedFund&&<GlobalAuditLogView onBack={()=>setView("dashboard")} />}
-      {view==="entities"&&!selectedFund&&<GlobalEntityManager fundSeeds={fundSeeds} />}
-      {view==="data_architecture"&&!selectedFund&&<IntegrationsAndArchitectureHub fundSeeds={fundSeeds} masterFeeds={masterFeeds} onBack={()=>setView("dashboard")} />}
+      {view==="entities"&&!selectedFund&&(
+        <GlobalEntityManager
+          fundSeeds={activeFunds}
+          isRealMode={isRealMode}
+          onOpenOnboarding={()=>setView("onboarding")}
+          onSelectFund={(f, tab, docId)=>handleOpenFund(f, tab, docId)}
+          onDeleteFund={isRealMode ? handleDeleteFund : undefined}
+        />
+      )}
+      {view==="data_architecture"&&!selectedFund&&<IntegrationsAndArchitectureHub fundSeeds={activeFunds} masterFeeds={masterFeeds} onBack={()=>setView("dashboard")} />}
       {view==="data_exchange"&&!selectedFund&&<DataExchangeView onBack={()=>setView("dashboard")} />}
       {demoToast && <div className="slide-in" style={{position:"fixed",top:70,right:24,background:T.navyHeader,border:`1px solid ${T.okBase}`,color:"#fff",padding:"14px 20px",borderRadius:8,boxShadow:"0 10px 25px rgba(0,0,0,0.2)",zIndex:9999,display:"flex",gap:12,alignItems:"center",...SANS,fontSize:13,fontWeight:600}}><span style={{fontSize:18}}>✓</span>{demoToast}<button onClick={()=>setDemoToast(null)} style={{background:"none",border:"none",color:"#94a3b8",cursor:"pointer",fontSize:16,marginLeft:8}}>✕</button></div>}
-      {view==="dashboard"&&!selectedFund&&<Dashboard onBulkSubmitForReview={handleBulkSubmitForReview} dashSubView={dashSubView} fundState={fundState} fundSeeds={fundSeeds} approvalState={approvalState} currentUser={currentUser} notifications={notifications} onSelectFund={f=>{setSelectedFund(f); setView("fund");}} onReassign={handleReassign} onViewClientExceptions={handleViewClientExceptions} onBulkApprove={handleBulkApprove} onGlobalResolve={handleGlobalResolve} onGoToAudit={()=>setView("audit_logs")} onRunDemo={handleRunDemo} isDemoRunning={isDemoRunning} demoKey={demoKey} showGlobalExcs={showGlobalExcs} setShowGlobalExcs={setShowGlobalExcs} onSingleResolve={(fid,excId,res,ov)=>handleResolve(fid,excId,res,ov||"")} onSelectFundFromGlobal={fund=>{setSelectedFund(fund); setView("fund");}}/>}
-      {selectedFund&&<FundView fund={selectedFund} fundSeeds={fundSeeds} onSelectFund={f=>{setSelectedFund(f); setView("fund");}} exceptions={getExceptions(selectedFund.fund_id)} approval={approvalState[selectedFund.fund_id] || {status:"open"}} currentUser={currentUser} masterFeeds={masterFeeds} blockedFunds={blockedFundsList}
-        onUpdateFeedRecord={handleUpdateFeedRecord}
-        onResolve={(id,res,ov)=>handleResolve(selectedFund.fund_id,id,res,ov)} onReopen={id=>handleReopen(selectedFund.fund_id,id)} onUpdate={(id,patch)=>handleUpdate(selectedFund.fund_id,id,patch)} onAddThread={(excId,txt,uid?)=>handleAddThread(selectedFund.fund_id,excId,txt,uid)} onSubmit={()=>handleSubmit(selectedFund.fund_id)} onApprove={()=>handleApprove(selectedFund.fund_id)} onBack={()=>{ setSelectedFund(null); setView("dashboard"); }} demoActiveExcId={demoActiveExcId} demoTypingText={demoTypingText} demoShouldSubmit={demoShouldSubmit} fxOverrideActive={fxOverrideActive} returnToGlobal={showGlobalExcs ? ()=>{ setSelectedFund(null); setView("dashboard"); } : null}/>}
+      {view==="dashboard"&&!selectedFund&&(
+        <Dashboard
+          isRealMode={isRealMode}
+          fundsLoading={realFundsLoading}
+          onOpenOnboarding={isRealMode ? ()=>{ setSelectedFund(null); setView("onboarding"); } : undefined}
+          onOpenFundPublishing={(f: FundSeed, docId?: string)=>handleOpenFund(f, "publishing", docId || f.primaryDocumentId || undefined)}
+          onBulkSubmitForReview={handleBulkSubmitForReview}
+          dashSubView={dashSubView}
+          fundState={activeFundState}
+          fundSeeds={activeFunds}
+          approvalState={activeApprovalState}
+          currentUser={currentUser}
+          notifications={notifications}
+          onSelectFund={(f: FundSeed)=>handleOpenFund(f)}
+          onReassign={handleReassign}
+          onViewClientExceptions={handleViewClientExceptions}
+          onBulkApprove={handleBulkApprove}
+          onGlobalResolve={handleGlobalResolve}
+          onGoToAudit={()=>setView("audit_logs")}
+          onRunDemo={handleRunDemo}
+          isDemoRunning={isDemoRunning}
+          demoKey={demoKey}
+          showGlobalExcs={showGlobalExcs}
+          setShowGlobalExcs={setShowGlobalExcs}
+          onSingleResolve={(fid: string, excId: string, res: string, ov?: string)=>handleResolve(fid,excId,res,ov||"")}
+          onSelectFundFromGlobal={(fund: FundSeed)=>handleOpenFund(fund)}
+        />
+      )}
+      {selectedFund&&(
+        <FundView
+          key={selectedFund.fund_id}
+          fund={selectedFund}
+          fundSeeds={activeFunds}
+          initialTab={selectedFundTab}
+          initialDocumentId={selectedFundDocId}
+          onOpenOnboarding={()=>{ setSelectedFund(null); setView("onboarding"); }}
+          onSelectFund={(f: FundSeed)=>handleOpenFund(f)}
+          exceptions={getExceptions(selectedFund.fund_id)}
+          approval={activeApprovalState[selectedFund.fund_id] || {status:"open"}}
+          currentUser={currentUser}
+          masterFeeds={masterFeeds}
+          blockedFunds={blockedFundsList}
+          onUpdateFeedRecord={handleUpdateFeedRecord}
+          onResolve={(id: string, res: string, ov: string)=>handleResolve(selectedFund.fund_id,id,res,ov)}
+          onReopen={(id: string)=>handleReopen(selectedFund.fund_id,id)}
+          onUpdate={(id: string, patch: Partial<Exception>)=>handleUpdate(selectedFund.fund_id,id,patch)}
+          onAddThread={(excId: string, txt: string, uid?: string)=>handleAddThread(selectedFund.fund_id,excId,txt,uid)}
+          onSubmit={()=>handleSubmit(selectedFund.fund_id)}
+          onApprove={()=>handleApprove(selectedFund.fund_id)}
+          onBack={()=>{ setSelectedFund(null); setSelectedFundTab(null); setSelectedFundDocId(null); setView("dashboard"); }}
+          demoActiveExcId={demoActiveExcId}
+          demoTypingText={demoTypingText}
+          demoShouldSubmit={demoShouldSubmit}
+          fxOverrideActive={fxOverrideActive}
+          returnToGlobal={showGlobalExcs ? ()=>{ setSelectedFund(null); setView("dashboard"); } : null}
+        />
+      )}
     </div>
   );
 }

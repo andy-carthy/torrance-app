@@ -10,9 +10,39 @@ import { exportWorkingPaper } from '../../utils/exporters';
 import { PdfModal } from '../modals/PdfModal';
 import { ProvenancePanel } from '../ai/AIDecisionLogTab';
 import { FvBadge } from './HoldingsGrid';
+import { RealFinancialStatementsView } from './RealFinancialStatementsView';
 import type { FundSeed, Exception } from '../../types';
+import type { ApiDocumentWorkspaceResponse } from '../../lib/fundMapper';
 
-export function FinancialStatementsTab({ fund, fxOverrideActive, exceptions = [] }: { fund?: any; fxOverrideActive?: boolean; exceptions?: any[] }) {
+export function FinancialStatementsTab({
+  fund,
+  fxOverrideActive,
+  exceptions = [],
+  realPrimaryDocument = null,
+  realLoading = false,
+  onOpenPublishing,
+  onDownloadPdf,
+}: {
+  fund?: any;
+  fxOverrideActive?: boolean;
+  exceptions?: any[];
+  realPrimaryDocument?: ApiDocumentWorkspaceResponse | null;
+  realLoading?: boolean;
+  onOpenPublishing?: () => void;
+  onDownloadPdf?: () => void;
+}) {
+  if (fund?.isRealBackend) {
+    return (
+      <RealFinancialStatementsView
+        fund={fund}
+        primaryDocument={realPrimaryDocument}
+        loading={realLoading}
+        onOpenPublishing={onOpenPublishing}
+        onDownloadPdf={onDownloadPdf}
+      />
+    );
+  }
+
   const [activeStmt, setActiveStmt] = useState("soa");
   const [generating, setGenerating] = useState(false);
   const [generated,  setGenerated]  = useState(false);
