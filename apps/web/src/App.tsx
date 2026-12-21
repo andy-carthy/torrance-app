@@ -34,7 +34,7 @@ import { AiParameterTuning } from "./components/ai/AiParameterTuning";
 import { GlobalHeader } from "./components/layout/GlobalHeader";
 
 // Views
-import { LoginScreen } from "./components/views/LoginScreen";
+import { LoginScreen, type AuthPrincipal } from "./components/views/LoginScreen";
 import { AuditorPortal } from "./components/views/AuditorPortal";
 import { AiDataMappingScreen } from "./components/views/AiDataMappingScreen";
 import { Dashboard } from "./components/views/Dashboard";
@@ -47,6 +47,9 @@ import { IntegrationsAndArchitectureHub } from "./components/views/IntegrationsA
 import { DataExchangeView } from "./components/views/DataExchangeView";
 import { SchemaRegistryView } from "./components/views/SchemaRegistryView";
 import { SchemaStudioView } from "./components/views/SchemaStudioView";
+import { SecOnboardingView } from "./components/views/SecOnboardingView";
+import { SidewinderWorkspace } from "./components/views/SidewinderWorkspace";
+import { apiClient, getStoredAccessToken, setStoredAccessToken } from "./lib/api";
 
 export default function App() {
   const [view, setView] = useState("login");
@@ -54,6 +57,8 @@ export default function App() {
   const [showAIToast, setShowAIToast] = useState(false);
   const [showAiSettings, setShowAiSettings] = useState(false);
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
+  const [realPrincipal, setRealPrincipal] = useState<AuthPrincipal | null>(null);
+  const [activeSidewinderDocId, setActiveSidewinderDocId] = useState<string | null>(null);
 
   const [fundState, setFundState] = useState<Record<string, Exception[]>>(()=>{
     const s: Record<string, Exception[]> = {};
@@ -158,7 +163,43 @@ export default function App() {
 
   const blockedFundsList = useMemo(() => fundSeeds.filter(f => getStats(f).status === "BLOCKED"), [fundSeeds, getStats]);
 
-  const currentUser = TEAM.find(m=>m.id===currentUserId) || TEAM[0];
+  const currentUser = useMemo(() => {
+    if (realPrincipal) {
+      const parts = realPrincipal.full_name.trim().split(/\s+/);
+      const initials =
+        parts.length >= 2
+          ? `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase()
+          : realPrincipal.full_name.slice(0, 2).toUpperCase();
+      const roleLabel =
+        realPrincipal.role.charAt(0).toUpperCase() + realPrincipal.role.slice(1);
+      return {
+        id: realPrincipal.user_id,
+        name: realPrincipal.full_name,
+        role: roleLabel,
+        initials,
+        color: T.actionBase,
+        isController: realPrincipal.role === "admin" || realPrincipal.role === "controller",
+      };
+    }
+    return TEAM.find(m=>m.id===currentUserId) || TEAM[0];
+  }, [realPrincipal, currentUserId]);
+
+  useEffect(() => {
+    const token = getStoredAccessToken();
+    if (!token) return;
+    apiClient.GET("/api/v1/auth/me").then(({ data }) => {
+      if (data) {
+        const principal = data as AuthPrincipal;
+        setRealPrincipal(principal);
+        setView((prev) => (prev === "login" ? "onboarding" : prev));
+      } else {
+        setStoredAccessToken(null);
+      }
+    }).catch(() => {
+      // API offline — stay on login screen cleanly.
+    });
+  }, []);
+
   const [dashSubView, setDashSubView] = useState<string | null>(null);
   const [showGlobalExcs, setShowGlobalExcs] = useState(false);
 
@@ -225,11 +266,23 @@ export default function App() {
   }, [fundState, approvalState, fundSeeds, currentUser]);
 
   const handleLogin = (uid: string, targetView: string) => {
+    setRealPrincipal(null);
     setCurrentUserId(uid);
     setView(targetView);
     if (uid === "u1" && targetView === "dashboard") setShowAIToast(true);
   };
-  const handleLogout = () => { setCurrentUserId(null); setSelectedFund(null); setView("login"); };
+  const handleRealLogin = (principal: AuthPrincipal, targetView: string) => {
+    setRealPrincipal(principal);
+    setCurrentUserId(principal.user_id);
+    setView(targetView);
+  };
+  const handleLogout = () => {
+    setStoredAccessToken(null);
+    setRealPrincipal(null);
+    setCurrentUserId(null);
+    setSelectedFund(null);
+    setView("login");
+  };
   const handleGoToIngestion = () => { setSelectedFund(null); setView("ingestion"); };
 
   const handleGoToExceptions = (fundId: string) => {
@@ -434,7 +487,7 @@ export default function App() {
     run();
   }, [handleResolve]);
 
-  if (view === "login") return <><StyleInjector/><LoginScreen onLogin={handleLogin} /></>;
+  if (view === "login") return <><StyleInjector/><LoginScreen onLogin={handleLogin} onRealLogin={handleRealLogin} /></>;
   if (view === "auditor_portal") return <><StyleInjector/><AuditorPortal onClose={handleLogout} /></>;
 
   if (mappingSession) {
@@ -469,6 +522,8 @@ export default function App() {
         fundState={fundState}
         fundSeeds={FUNDS_SEED}
       />
+      {view==="onboarding"&&!selectedFund&&<SecOnboardingView onOpenSidewinder={(docId)=>{ setActiveSidewinderDocId(docId); setView("sidewinder"); }} />}
+      {view==="sidewinder"&&!selectedFund&&<SidewinderWorkspace initialDocumentId={activeSidewinderDocId} onGoToOnboarding={()=>setView("onboarding")} />}
       {view==="ingestion"&&!selectedFund&&<IngestionStatusWidget feeds={feeds} setFeeds={setFeeds} currentUser={currentUser} onGoToDashboard={()=>{setView("dashboard");}} onOpenMapping={session=>setMappingSession(session)} onGoToExceptions={handleGoToExceptions} setView={setView}/>}
       {view === "schemas" && <SchemaRegistryView onBack={() => setView("ingestion")} onOpenStudio={(id) => { setActiveSchema(id); setView("schema_studio"); }} />}
       {view === "schema_studio" && <SchemaStudioView schemaId={activeSchema} onBack={() => setView("schemas")} />}

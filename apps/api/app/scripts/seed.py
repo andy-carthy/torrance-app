@@ -8,6 +8,7 @@ from sqlalchemy import select
 
 from app.core.audit import record_audit_event
 from app.core.auth import hash_password
+from app.core.config import get_settings
 from app.core.database import (
     dispose_engine,
     enable_system_rls_bypass,
@@ -30,6 +31,7 @@ DEMO_PASSWORD = "torrance-dev-password"
 
 
 async def seed() -> None:
+    settings = get_settings()
     async with session_scope() as session:
         await enable_system_rls_bypass(session)
 
@@ -48,11 +50,17 @@ async def seed() -> None:
         await set_tenant_rls_context(session, tenant.id)
 
         users_spec = [
-            ("sarah.chen@torrance.com", "Sarah Chen", UserRole.PREPARER),
-            ("james.okafor@torrance.com", "James Okafor", UserRole.CONTROLLER),
-            ("audit@pwc.com", "PwC Audit Team", UserRole.AUDITOR),
+            (
+                settings.seed_admin_email.lower().strip(),
+                settings.seed_admin_name,
+                UserRole.ADMIN,
+                settings.seed_admin_password,
+            ),
+            ("sarah.chen@torrance.com", "Sarah Chen", UserRole.PREPARER, DEMO_PASSWORD),
+            ("james.okafor@torrance.com", "James Okafor", UserRole.CONTROLLER, DEMO_PASSWORD),
+            ("audit@pwc.com", "PwC Audit Team", UserRole.AUDITOR, DEMO_PASSWORD),
         ]
-        for email, full_name, role in users_spec:
+        for email, full_name, role, raw_pwd in users_spec:
             existing = (
                 await session.execute(select(User).where(User.email == email))
             ).scalar_one_or_none()
@@ -63,7 +71,7 @@ async def seed() -> None:
                         email=email,
                         full_name=full_name,
                         role=role.value,
-                        password_hash=hash_password(DEMO_PASSWORD),
+                        password_hash=hash_password(raw_pwd),
                     )
                 )
 

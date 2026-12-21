@@ -21,6 +21,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/change-password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Change Password */
+        post: operations["changePassword"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/login": {
         parameters: {
             query?: never;
@@ -125,6 +142,177 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/onboarding/sec/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Import Sec Filing */
+        post: operations["importSecFiling"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/onboarding/sec/import-html": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Import Sec Filing Html */
+        post: operations["importSecFilingHtml"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/onboarding/sec/lookup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lookup Sec Entity */
+        get: operations["lookupSecEntity"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/onboarding/sec/samples": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Sec Samples */
+        get: operations["listSecSamples"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sidewinder/documents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Documents */
+        get: operations["listSidewinderDocs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sidewinder/documents/{document_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Document */
+        get: operations["getSidewinderDoc"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update Document */
+        patch: operations["updateSidewinderDoc"];
+        trace?: never;
+    };
+    "/api/v1/sidewinder/documents/{document_id}/pages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Render Document Pages */
+        get: operations["renderSidewinderPages"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sidewinder/documents/{document_id}/pdf": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Download Document Pdf */
+        get: operations["downloadSidewinderPdf"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sidewinder/notes/{note_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update Note */
+        patch: operations["updateSidewinderNote"];
+        trace?: never;
+    };
+    "/api/v1/sidewinder/styles/{style_library_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update Style Library */
+        patch: operations["updateStyleLibrary"];
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -164,6 +352,115 @@ export interface components {
              * Format: uuid
              */
             tenant_id: string;
+        };
+        /** Body_importSecFilingHtml */
+        Body_importSecFilingHtml: {
+            /** Accession Number */
+            accession_number: string;
+            /** Cik */
+            cik: string;
+            /** Entity Name */
+            entity_name: string;
+            /**
+             * File
+             * Format: binary
+             */
+            file: string;
+            /** @default N_CSR */
+            filing_category: components["schemas"]["SecFilingCategory"];
+            /**
+             * Form Type
+             * @default N-CSR
+             */
+            form_type: string;
+            /** Report Date */
+            report_date?: string | null;
+        };
+        /** ChangePasswordRequest */
+        ChangePasswordRequest: {
+            /** Current Password */
+            current_password: string;
+            /** New Password */
+            new_password: string;
+        };
+        /** DocumentListItem */
+        DocumentListItem: {
+            document_type: components["schemas"]["SidewinderDocumentType"];
+            /** Fund Code */
+            fund_code: string;
+            /**
+             * Fund Id
+             * Format: uuid
+             */
+            fund_id: string;
+            /** Fund Name */
+            fund_name: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Period Label */
+            period_label: string;
+            /** Sec Form */
+            sec_form: string | null;
+            status: components["schemas"]["SidewinderDocumentStatus"];
+            /** Title */
+            title: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** DocumentUpdateRequest */
+        DocumentUpdateRequest: {
+            /** Moniker Values */
+            moniker_values?: {
+                [key: string]: string;
+            } | null;
+            status?: components["schemas"]["SidewinderDocumentStatus"] | null;
+            /** Title */
+            title?: string | null;
+        };
+        /** DocumentWorkspaceResponse */
+        DocumentWorkspaceResponse: {
+            document_type: components["schemas"]["SidewinderDocumentType"];
+            /** Fund Code */
+            fund_code: string;
+            /**
+             * Fund Id
+             * Format: uuid
+             */
+            fund_id: string;
+            /** Fund Name */
+            fund_name: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Moniker Values */
+            moniker_values: {
+                [key: string]: string;
+            };
+            /** Notes */
+            notes: components["schemas"]["NoteResponse"][];
+            /** Period Label */
+            period_label: string;
+            /** Sec Form */
+            sec_form: string | null;
+            /** Statements */
+            statements: components["schemas"]["StatementResponse"][];
+            status: components["schemas"]["SidewinderDocumentStatus"];
+            style_library: components["schemas"]["StyleLibraryResponse"];
+            /** Title */
+            title: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
         };
         /** FundCreateRequest */
         FundCreateRequest: {
@@ -273,6 +570,92 @@ export interface components {
              */
             token_type: string;
         };
+        /** MessageResponse */
+        MessageResponse: {
+            /** Message */
+            message: string;
+        };
+        /** NoteResponse */
+        NoteResponse: {
+            /** Body Template */
+            body_template: string;
+            /** Category */
+            category: string;
+            /** Detected Monikers Json */
+            detected_monikers_json: string[];
+            /** Display Order */
+            display_order: number;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Note Key */
+            note_key: string;
+            /** Title */
+            title: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** NoteUpdateRequest */
+        NoteUpdateRequest: {
+            /** Body Template */
+            body_template: string;
+            /** Category */
+            category?: string | null;
+            /** Title */
+            title?: string | null;
+        };
+        /** OnboardingSummaryResponse */
+        OnboardingSummaryResponse: {
+            /**
+             * Document Id
+             * Format: uuid
+             */
+            document_id: string;
+            filing_category: components["schemas"]["SecFilingCategory"];
+            /** Form Type */
+            form_type: string;
+            /** Fund Code */
+            fund_code: string;
+            /**
+             * Fund Id
+             * Format: uuid
+             */
+            fund_id: string;
+            /** Fund Name */
+            fund_name: string;
+            /** Lifecycle Status */
+            lifecycle_status: string;
+            /** Moniker Count */
+            moniker_count: number;
+            /** Note Count */
+            note_count: number;
+            /**
+             * Period Id
+             * Format: uuid
+             */
+            period_id: string;
+            /** Period Label */
+            period_label: string;
+            /**
+             * Sec Filing Id
+             * Format: uuid
+             */
+            sec_filing_id: string;
+            /** Statement Count */
+            statement_count: number;
+            /** Steps Completed */
+            steps_completed: string[];
+            /**
+             * Style Library Id
+             * Format: uuid
+             */
+            style_library_id: string;
+        };
         /**
          * PeriodStatus
          * @enum {string}
@@ -301,6 +684,18 @@ export interface components {
          * @enum {string}
          */
         PublishingMode: "FULL" | "SIDEWINDER_STANDALONE" | "HYBRID";
+        /** RenderedPagesResponse */
+        RenderedPagesResponse: {
+            /**
+             * Document Id
+             * Format: uuid
+             */
+            document_id: string;
+            /** Page Count */
+            page_count: number;
+            /** Pages */
+            pages: string[];
+        };
         /** ReportingPeriodCreateRequest */
         ReportingPeriodCreateRequest: {
             /**
@@ -361,6 +756,150 @@ export interface components {
              */
             updated_at: string;
         };
+        /** SampleCikItem */
+        SampleCikItem: {
+            /** Cik */
+            cik: string;
+            /** Hint */
+            hint: string;
+            /** Name */
+            name: string;
+        };
+        /**
+         * SecFilingCategory
+         * @enum {string}
+         */
+        SecFilingCategory: "N_CSR" | "PROSPECTUS";
+        /** SecFilingOptionResponse */
+        SecFilingOptionResponse: {
+            /** Accession Number */
+            accession_number: string;
+            /** Description */
+            description: string;
+            filing_category: components["schemas"]["SecFilingCategory"];
+            /** Filing Date */
+            filing_date: string | null;
+            /** Form Type */
+            form_type: string;
+            /** Primary Document */
+            primary_document: string;
+            /** Report Date */
+            report_date: string | null;
+            /** Source Url */
+            source_url: string;
+        };
+        /** SecImportRequest */
+        SecImportRequest: {
+            /** Accession Number */
+            accession_number?: string | null;
+            /** Cik */
+            cik: string;
+            /** @default N_CSR */
+            filing_category: components["schemas"]["SecFilingCategory"];
+        };
+        /** SecLookupResponse */
+        SecLookupResponse: {
+            /** Cik */
+            cik: string;
+            /** Entity Name */
+            entity_name: string;
+            /** Entity Type */
+            entity_type: string;
+            /** Filings */
+            filings: components["schemas"]["SecFilingOptionResponse"][];
+            /** Fiscal Year End */
+            fiscal_year_end: string | null;
+            /** Sic Description */
+            sic_description: string;
+            /** State Of Incorporation */
+            state_of_incorporation: string | null;
+        };
+        /**
+         * SidewinderDocumentStatus
+         * @enum {string}
+         */
+        SidewinderDocumentStatus: "DRAFT" | "IN_REVIEW" | "APPROVED" | "PUBLISHED";
+        /**
+         * SidewinderDocumentType
+         * @enum {string}
+         */
+        SidewinderDocumentType: "SHAREHOLDER_REPORT" | "PROSPECTUS" | "FINANCIAL_STATEMENTS";
+        /** StatementLineResponse */
+        StatementLineResponse: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Indent Level */
+            indent_level: number;
+            /** Label */
+            label: string;
+            /** Primary Amount */
+            primary_amount: string | null;
+            /** Row Order */
+            row_order: number;
+            /** Row Type */
+            row_type: string;
+            /** Source Lineage Json */
+            source_lineage_json: {
+                [key: string]: unknown;
+            };
+            /** Values Json */
+            values_json: string[];
+        };
+        /** StatementResponse */
+        StatementResponse: {
+            /** Columns Json */
+            columns_json: string[];
+            /** Display Order */
+            display_order: number;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Lines */
+            lines: components["schemas"]["StatementLineResponse"][];
+            /** Source Type */
+            source_type: string;
+            /** Statement Type */
+            statement_type: string;
+            /** Subtitle */
+            subtitle: string | null;
+            /** Title */
+            title: string;
+        };
+        /** StyleLibraryResponse */
+        StyleLibraryResponse: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Is Default */
+            is_default: boolean;
+            /** Name */
+            name: string;
+            /** Tokens Json */
+            tokens_json: {
+                [key: string]: unknown;
+            };
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** StyleLibraryUpdateRequest */
+        StyleLibraryUpdateRequest: {
+            /** Name */
+            name?: string | null;
+            /** Tokens Json */
+            tokens_json: {
+                [key: string]: unknown;
+            };
+        };
         /**
          * UserRole
          * @enum {string}
@@ -406,6 +945,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AuditEventResponse"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    changePassword: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangePasswordRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageResponse"];
                 };
             };
             /** @description Validation Error */
@@ -638,6 +1210,353 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HealthResponse"];
+                };
+            };
+        };
+    };
+    importSecFiling: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SecImportRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OnboardingSummaryResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    importSecFilingHtml: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_importSecFilingHtml"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OnboardingSummaryResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    lookupSecEntity: {
+        parameters: {
+            query: {
+                cik: string;
+                category?: components["schemas"]["SecFilingCategory"] | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecLookupResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listSecSamples: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SampleCikItem"][];
+                };
+            };
+        };
+    };
+    listSidewinderDocs: {
+        parameters: {
+            query?: {
+                fund_id?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentListItem"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getSidewinderDoc: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentWorkspaceResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    updateSidewinderDoc: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DocumentUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentWorkspaceResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    renderSidewinderPages: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RenderedPagesResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    downloadSidewinderPdf: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    updateSidewinderNote: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                note_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NoteUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NoteResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    updateStyleLibrary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                style_library_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StyleLibraryUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StyleLibraryResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

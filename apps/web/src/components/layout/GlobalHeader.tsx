@@ -42,6 +42,8 @@ export function GlobalHeader({view, fund, currentUser, onToggleRole, onLogout, o
         <div style={{width:1,height:22,background:"rgba(255,255,255,0.15)"}}/>
         <div style={{...SANS,fontSize:12,color:"rgba(255,255,255,0.7)"}}>
           {view==="ingestion" && "Ingestion Status"}
+          {view==="onboarding" && "Automated SEC Onboarding"}
+          {view==="sidewinder" && "Sidewinder Publishing"}
           {view==="dashboard" && "Fund Dashboard"}
           {view==="inbox"     && "My Notifications"}
           {view==="filings"   && "Regulatory Filings"}
@@ -51,28 +53,19 @@ export function GlobalHeader({view, fund, currentUser, onToggleRole, onLogout, o
         </div>
         <div style={{ display:"flex", alignItems:"left"}}>
         <span style={{...SANS,fontSize:11,color:"rgba(255,255,255,0.8)",background:"rgba(0,0,0,0.2)",padding:"4px 12px",borderRadius:4, border:"1px solid rgba(255,255,255,0.1)", letterSpacing:"0.02em"}}>
-          IT8 — The Shining
+          Fever House · Slice 1
         </span>
       </div>
       </div>
 
-      {/* KPI ticker chips 
-      {fundState && (
-        <div style={{display:"flex",alignItems:"center",gap:6}}>
-          <div style={{...SANS,fontSize:11,fontWeight:700,padding:"3px 10px",borderRadius:5,background:"rgba(255,255,255,0.1)",color:"rgba(255,255,255,0.85)",border:"1px solid rgba(255,255,255,0.12)",whiteSpace:"nowrap"}}>
-            {fundsOpen} Fund{fundsOpen!==1?"s":""} Open
-          </div>
-          <div className={excFlash ? "flash-yellow" : ""} style={{...SANS,fontSize:11,fontWeight:700,padding:"3px 10px",borderRadius:5,background:exceptionsOpen>0?"rgba(251,191,36,0.15)":"rgba(255,255,255,0.08)",color:exceptionsOpen>0?T.warnBase:"rgba(255,255,255,0.6)",border:`1px solid ${exceptionsOpen>0?T.warnBorder:"rgba(255,255,255,0.1)"}`,whiteSpace:"nowrap",transition:"background 0.3s,color 0.3s"}}>
-            {exceptionsOpen} Exception{exceptionsOpen!==1?"s":""}
-          </div>
-          <div style={{...SANS,fontSize:11,fontWeight:700,padding:"3px 10px",borderRadius:5,background:touchBg,color:touchColor,border:`1px solid ${touchBd}`,whiteSpace:"nowrap"}}>
-            {touchlessPct}% Touchless
-          </div>
-        </div>
-      )}*/}
-
       <div style={{display:"flex",alignItems:"center",gap:10}}>
-      <button onClick={() => onGoToDashboard("dashboard")} style={{...SANS,fontSize:12,fontWeight:600,padding:"0 12px",height:26,borderRadius:6,cursor:"pointer",background:"rgba(255,255,255,0.1)",color:"#fff",border:"1px solid rgba(255,255,255,0.1)",display:"flex",alignItems:"center",gap:6,marginRight:4,transition:"all 0.2s"}} onMouseEnter={e=>e.currentTarget.style.background="rgba(255,255,255,0.2)"} onMouseLeave={e=>e.currentTarget.style.background="rgba(255,255,255,0.1)"}>
+      <button onClick={() => onGoToDashboard("onboarding")} style={{...SANS,fontSize:12,fontWeight:600,padding:"0 12px",height:26,borderRadius:6,cursor:"pointer",background:view==="onboarding"?T.actionBase:"rgba(255,255,255,0.1)",color:"#fff",border:"1px solid rgba(255,255,255,0.15)",display:"flex",alignItems:"center",gap:6,transition:"all 0.2s"}}>
+              Onboarding
+            </button>
+      <button onClick={() => onGoToDashboard("sidewinder")} style={{...SANS,fontSize:12,fontWeight:600,padding:"0 12px",height:26,borderRadius:6,cursor:"pointer",background:view==="sidewinder"?T.actionBase:"rgba(255,255,255,0.1)",color:"#fff",border:"1px solid rgba(255,255,255,0.15)",display:"flex",alignItems:"center",gap:6,transition:"all 0.2s"}}>
+              Sidewinder
+            </button>
+      <button onClick={() => onGoToDashboard("dashboard")} style={{...SANS,fontSize:12,fontWeight:600,padding:"0 12px",height:26,borderRadius:6,cursor:"pointer",background:view==="dashboard"?"rgba(255,255,255,0.2)":"rgba(255,255,255,0.1)",color:"#fff",border:"1px solid rgba(255,255,255,0.1)",display:"flex",alignItems:"center",gap:6,marginRight:4,transition:"all 0.2s"}} onMouseEnter={e=>e.currentTarget.style.background="rgba(255,255,255,0.2)"} onMouseLeave={e=>e.currentTarget.style.background=view==="dashboard"?"rgba(255,255,255,0.2)":"rgba(255,255,255,0.1)"}>
               Dashboard
             </button>
 
@@ -127,7 +120,7 @@ export function GlobalHeader({view, fund, currentUser, onToggleRole, onLogout, o
           </button>
         )}
         <button onClick={onToggleRole} title="Toggle role (demo)" style={{...SANS,fontSize:12,fontWeight:600,padding:"0 8px",height:26,borderRadius:6,cursor:"pointer",background:currentUser.isController?T.controllerBg:T.preparerBg,color:currentUser.isController?T.controllerAccent:T.preparerAccent,border:`1px solid ${currentUser.isController?T.controllerBd:T.preparerBd}`,display:"flex",alignItems:"center",gap:6}}>
-          <Avatar user={currentUser} size={20}/>{currentUser.name} · {currentUser.isController?"Controller":"Preparer"}<span style={{fontSize:10,opacity:0.7,marginLeft:4}}>⇄</span>
+          <Avatar user={currentUser} size={20}/>{currentUser.name} · {currentUser.role || (currentUser.isController?"Controller":"Preparer")}<span style={{fontSize:10,opacity:0.7,marginLeft:4}}>⇄</span>
         </button>
         {/** TODO: Fix Bug: When the user clicks on the bell icon they should be brough to their indox  */}
         <button onClick={() => onGoToDashboard("inbox")} style={{position:"relative", background:"none", border:"none", color:"rgba(255,255,255,0.7)", cursor:"pointer", fontSize:18, marginRight:8, transition:"color 0.2s"}} onMouseEnter={e=>e.currentTarget.style.color="#fff"} onMouseLeave={e=>e.currentTarget.style.color="rgba(255,255,255,0.7)"}>

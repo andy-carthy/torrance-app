@@ -7,7 +7,7 @@ from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
 from app.core.config import get_settings
-from app.models import audit, ref  # noqa: F401 — ensure models register on Base.metadata
+from app.models import audit, fs, raw, ref, sidewinder  # noqa: F401
 from app.models.base import Base
 
 config = context.config

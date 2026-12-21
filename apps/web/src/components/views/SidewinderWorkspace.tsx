@@ -1,0 +1,737 @@
+import React, { useEffect, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { T, MONO, SANS } from "../../theme/tokens";
+import { apiClient, getStoredAccessToken } from "../../lib/api";
+
+type InspectorTab = "notes" | "statements" | "style" | "monikers";
+
+export function SidewinderWorkspace({
+  initialDocumentId,
+  onGoToOnboarding,
+}: {
+  initialDocumentId: string | null;
+  onGoToOnboarding: () => void;
+}) {
+  const qc = useQueryClient();
+  const [selectedDocId, setSelectedDocId] = useState<string | null>(initialDocumentId);
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab>("notes");
+  const [zoom, setZoom] = useState(100);
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
+
+  // Editable draft state for Notes, Style Library, and Monikers
+  const [activeNoteId, setActiveNoteId] = useState<string | null>(null);
+  const [noteTitle, setNoteTitle] = useState("");
+  const [noteBody, setNoteBody] = useState("");
+  const [styleDraft, setStyleDraft] = useState<Record<string, any>>({});
+  const [monikerDraft, setMonikerDraft] = useState<Record<string, string>>({});
+  const [savingMsg, setSavingMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (initialDocumentId) setSelectedDocId(initialDocumentId);
+  }, [initialDocumentId]);
+
+  const { data: docs = [], isLoading: docsLoading } = useQuery({
+    queryKey: ["sidewinder-docs"],
+    queryFn: async () => {
+      const { data } = await apiClient.GET("/api/v1/sidewinder/documents");
+      return data ?? [];
+    },
+  });
+
+  useEffect(() => {
+    if (!selectedDocId && docs.length > 0) {
+      setSelectedDocId(docs[0].id);
+    }
+  }, [docs, selectedDocId]);
+
+  const { data: workspace } = useQuery({
+    queryKey: ["sidewinder-doc", selectedDocId],
+    enabled: !!selectedDocId,
+    queryFn: async () => {
+      const { data } = await apiClient.GET("/api/v1/sidewinder/documents/{document_id}", {
+        params: { path: { document_id: selectedDocId! } },
+      });
+      return data ?? null;
+    },
+  });
+
+  const {
+    data: rendered,
+    isFetching: renderingPages,
+    refetch: refetchPages,
+  } = useQuery({
+    queryKey: ["sidewinder-pages", selectedDocId],
+    enabled: !!selectedDocId,
+    queryFn: async () => {
+      const { data } = await apiClient.GET("/api/v1/sidewinder/documents/{document_id}/pages", {
+        params: { path: { document_id: selectedDocId! } },
+      });
+      return data ?? null;
+    },
+  });
+
+  useEffect(() => {
+    if (!workspace) return;
+    setStyleDraft({ ...(workspace.style_library.tokens_json || {}) });
+    setMonikerDraft({ ...(workspace.moniker_values || {}) });
+    if (workspace.notes.length > 0) {
+      const current = workspace.notes.find((n) => n.id === activeNoteId) ?? workspace.notes[0];
+      setActiveNoteId(current.id);
+      setNoteTitle(current.title);
+      setNoteBody(current.body_template);
+    }
+  }, [workspace]);
+
+  const handleSelectNote = (noteId: string) => {
+    const found = workspace?.notes.find((n) => n.id === noteId);
+    if (!found) return;
+    setActiveNoteId(found.id);
+    setNoteTitle(found.title);
+    setNoteBody(found.body_template);
+  };
+
+  const flashSaved = (msg: string) => {
+    setSavingMsg(msg);
+    setTimeout(() => setSavingMsg(null), 2500);
+  };
+
+  const handleSaveNote = async () => {
+    if (!activeNoteId) return;
+    await apiClient.PATCH("/api/v1/sidewinder/notes/{note_id}", {
+      params: { path: { note_id: activeNoteId } },
+      body: { title: noteTitle, body_template: noteBody },
+    });
+    await qc.invalidateQueries({ queryKey: ["sidewinder-doc", selectedDocId] });
+    await refetchPages();
+    flashSaved("Note saved & pages re-rendered via Typst");
+  };
+
+  const handleSaveStyle = async () => {
+    if (!workspace) return;
+    await apiClient.PATCH("/api/v1/sidewinder/styles/{style_library_id}", {
+      params: { path: { style_library_id: workspace.style_library.id } },
+      body: { tokens_json: styleDraft },
+    });
+    await qc.invalidateQueries({ queryKey: ["sidewinder-doc", selectedDocId] });
+    await refetchPages();
+    flashSaved("Style Library updated & pages re-rendered");
+  };
+
+  const handleSaveMonikers = async () => {
+    if (!selectedDocId) return;
+    await apiClient.PATCH("/api/v1/sidewinder/documents/{document_id}", {
+      params: { path: { document_id: selectedDocId } },
+      body: { moniker_values: monikerDraft },
+    });
+    await qc.invalidateQueries({ queryKey: ["sidewinder-doc", selectedDocId] });
+    await refetchPages();
+    flashSaved("Monikers updated across document");
+  };
+
+  const handleDownloadPdf = async () => {
+    if (!selectedDocId || !workspace) return;
+    setDownloadingPdf(true);
+    try {
+      const token = getStoredAccessToken();
+      const base = import.meta.env.VITE_API_BASE_URL ?? "";
+      const resp = await fetch(`${base}/api/v1/sidewinder/documents/${selectedDocId}/pdf`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (!resp.ok) return;
+      const blob = await resp.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${workspace.fund_code}_${workspace.document_type.toLowerCase()}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } finally {
+      setDownloadingPdf(false);
+    }
+  };
+
+  if (!docsLoading && docs.length === 0) {
+    return (
+      <div
+        style={{
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "center",
+          justifyContent: "center",
+          height: "calc(100vh - 52px)",
+          padding: 32,
+          textAlign: "center",
+        }}
+      >
+        <div style={{ fontSize: 48, marginBottom: 12 }}>📄</div>
+        <div style={{ ...SANS, fontSize: 20, fontWeight: 700, color: T.textPrimary }}>
+          No Sidewinder Documents Yet
+        </div>
+        <div style={{ ...SANS, fontSize: 13, color: T.textMuted, maxWidth: 440, margin: "8px 0 22px" }}>
+          Import a fund&apos;s N-CSR Shareholder Report or Statutory Prospectus from SEC EDGAR to
+          generate statements, Notes Library, Style Library, and real Typst pages.
+        </div>
+        <button
+          onClick={onGoToOnboarding}
+          style={{
+            ...SANS,
+            fontSize: 13,
+            fontWeight: 700,
+            padding: "10px 20px",
+            borderRadius: 7,
+            border: "none",
+            background: T.actionBase,
+            color: "#fff",
+            cursor: "pointer",
+          }}
+        >
+          Go to SEC Onboarding →
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", height: "calc(100vh - 52px)" }}>
+      {/* Top Toolbar */}
+      <div
+        style={{
+          background: T.cardBg,
+          borderBottom: `1px solid ${T.border}`,
+          padding: "10px 20px",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 12,
+          flexShrink: 0,
+        }}
+      >
+        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+          <span style={{ ...SANS, fontSize: 14, fontWeight: 700, color: T.textPrimary }}>
+            Sidewinder
+          </span>
+          <select
+            value={selectedDocId ?? ""}
+            onChange={(e) => setSelectedDocId(e.target.value)}
+            style={{
+              ...SANS,
+              fontSize: 12,
+              fontWeight: 600,
+              padding: "6px 10px",
+              borderRadius: 6,
+              border: `1px solid ${T.border}`,
+              minWidth: 300,
+            }}
+          >
+            {docs.map((d) => (
+              <option key={d.id} value={d.id}>
+                {d.fund_name} — {d.title} ({d.period_label})
+              </option>
+            ))}
+          </select>
+          {workspace && (
+            <span
+              style={{
+                ...MONO,
+                fontSize: 10,
+                fontWeight: 700,
+                padding: "3px 8px",
+                borderRadius: 4,
+                background: T.aiBg,
+                color: T.aiBase,
+                border: `1px solid ${T.aiBorder}`,
+              }}
+            >
+              {workspace.document_type}
+            </span>
+          )}
+        </div>
+
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          {savingMsg && (
+            <span style={{ ...SANS, fontSize: 11, fontWeight: 600, color: T.okBase }}>
+              ✓ {savingMsg}
+            </span>
+          )}
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 4,
+              background: T.appBg,
+              border: `1px solid ${T.border}`,
+              borderRadius: 6,
+              padding: "2px 6px",
+            }}
+          >
+            {[75, 100, 125].map((z) => (
+              <button
+                key={z}
+                onClick={() => setZoom(z)}
+                style={{
+                  ...MONO,
+                  fontSize: 10,
+                  fontWeight: zoom === z ? 700 : 500,
+                  padding: "3px 6px",
+                  borderRadius: 4,
+                  border: "none",
+                  background: zoom === z ? T.cardBg : "transparent",
+                  color: zoom === z ? T.actionBase : T.textMuted,
+                  cursor: "pointer",
+                }}
+              >
+                {z}%
+              </button>
+            ))}
+          </div>
+          <span style={{ ...MONO, fontSize: 11, color: T.textMuted }}>
+            {renderingPages ? "Compiling Typst..." : `${rendered?.page_count ?? 0} pages`}
+          </span>
+          <button
+            onClick={handleDownloadPdf}
+            disabled={downloadingPdf || !selectedDocId}
+            style={{
+              ...SANS,
+              fontSize: 12,
+              fontWeight: 700,
+              padding: "7px 14px",
+              borderRadius: 6,
+              border: "none",
+              background: T.actionBase,
+              color: "#fff",
+              cursor: downloadingPdf ? "wait" : "pointer",
+            }}
+          >
+            {downloadingPdf ? "Exporting PDF..." : "↓ Print PDF"}
+          </button>
+        </div>
+      </div>
+
+      {/* Split Workspace: Left Inspector + Right Real-Page Typst Canvas */}
+      <div style={{ display: "flex", flex: 1, overflow: "hidden" }}>
+        {/* Left Inspector */}
+        <aside
+          style={{
+            width: 390,
+            flexShrink: 0,
+            borderRight: `1px solid ${T.border}`,
+            background: T.cardBg,
+            display: "flex",
+            flexDirection: "column",
+            overflow: "hidden",
+          }}
+        >
+          <div
+            style={{
+              display: "flex",
+              borderBottom: `1px solid ${T.border}`,
+              background: T.appBg,
+            }}
+          >
+            {(
+              [
+                ["notes", `Notes (${workspace?.notes.length ?? 0})`],
+                ["statements", `Statements (${workspace?.statements.length ?? 0})`],
+                ["style", "Style"],
+                ["monikers", "Monikers"],
+              ] as [InspectorTab, string][]
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                onClick={() => setInspectorTab(key)}
+                style={{
+                  ...SANS,
+                  flex: 1,
+                  padding: "10px 6px",
+                  fontSize: 11,
+                  fontWeight: inspectorTab === key ? 700 : 500,
+                  color: inspectorTab === key ? T.actionBase : T.textMuted,
+                  background: inspectorTab === key ? T.cardBg : "transparent",
+                  border: "none",
+                  borderBottom:
+                    inspectorTab === key ? `2px solid ${T.actionBase}` : "2px solid transparent",
+                  cursor: "pointer",
+                }}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <div style={{ flex: 1, overflowY: "auto", padding: 16 }}>
+            {inspectorTab === "notes" && workspace && (
+              <div>
+                <div style={{ marginBottom: 12 }}>
+                  <div style={{ ...SANS, fontSize: 11, fontWeight: 700, color: T.textMuted, marginBottom: 6 }}>
+                    NOTES &amp; DISCLOSURES
+                  </div>
+                  <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                    {workspace.notes.map((n) => (
+                      <button
+                        key={n.id}
+                        onClick={() => handleSelectNote(n.id)}
+                        style={{
+                          ...SANS,
+                          textAlign: "left",
+                          padding: "8px 10px",
+                          borderRadius: 6,
+                          border: `1px solid ${activeNoteId === n.id ? T.actionBase : T.border}`,
+                          background: activeNoteId === n.id ? T.actionBg : T.cardBg,
+                          color: T.textPrimary,
+                          fontSize: 12,
+                          fontWeight: activeNoteId === n.id ? 700 : 500,
+                          cursor: "pointer",
+                        }}
+                      >
+                        <div>{n.title}</div>
+                        <div style={{ fontSize: 10, color: T.textMuted, marginTop: 2 }}>
+                          {n.category}
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {activeNoteId && (
+                  <div style={{ borderTop: `1px solid ${T.border}`, paddingTop: 12 }}>
+                    <label style={{ ...SANS, fontSize: 11, fontWeight: 600, color: T.textMuted }}>
+                      Section Title
+                    </label>
+                    <input
+                      type="text"
+                      value={noteTitle}
+                      onChange={(e) => setNoteTitle(e.target.value)}
+                      style={{
+                        ...SANS,
+                        width: "100%",
+                        margin: "4px 0 10px",
+                        padding: "7px 10px",
+                        borderRadius: 6,
+                        border: `1px solid ${T.border}`,
+                        fontSize: 12,
+                      }}
+                    />
+                    <label style={{ ...SANS, fontSize: 11, fontWeight: 600, color: T.textMuted }}>
+                      Body Template (supports {"{{MONIKERS}}"})
+                    </label>
+                    <textarea
+                      rows={9}
+                      value={noteBody}
+                      onChange={(e) => setNoteBody(e.target.value)}
+                      style={{
+                        ...SANS,
+                        width: "100%",
+                        margin: "4px 0 10px",
+                        padding: "8px 10px",
+                        borderRadius: 6,
+                        border: `1px solid ${T.border}`,
+                        fontSize: 12,
+                        lineHeight: 1.5,
+                      }}
+                    />
+                    <button
+                      onClick={handleSaveNote}
+                      style={{
+                        ...SANS,
+                        width: "100%",
+                        padding: "8px 14px",
+                        borderRadius: 6,
+                        border: "none",
+                        background: T.actionBase,
+                        color: "#fff",
+                        fontSize: 12,
+                        fontWeight: 700,
+                        cursor: "pointer",
+                      }}
+                    >
+                      Save Note &amp; Re-render Pages
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {inspectorTab === "statements" && workspace && (
+              <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                {workspace.statements.length === 0 && (
+                  <div style={{ ...SANS, fontSize: 12, color: T.textMuted }}>
+                    No tabular statements extracted from this filing.
+                  </div>
+                )}
+                {workspace.statements.map((stmt) => (
+                  <div
+                    key={stmt.id}
+                    style={{
+                      border: `1px solid ${T.border}`,
+                      borderRadius: 8,
+                      padding: 12,
+                      background: T.appBg,
+                    }}
+                  >
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                      <div style={{ ...SANS, fontSize: 12, fontWeight: 700, color: T.textPrimary }}>
+                        {stmt.title}
+                      </div>
+                      <span
+                        style={{
+                          ...MONO,
+                          fontSize: 9,
+                          fontWeight: 700,
+                          padding: "2px 6px",
+                          borderRadius: 4,
+                          background: T.okBg,
+                          color: T.okBase,
+                          border: `1px solid ${T.okBorder}`,
+                        }}
+                      >
+                        {stmt.statement_type}
+                      </span>
+                    </div>
+                    <div style={{ ...MONO, fontSize: 10, color: T.textMuted, marginTop: 4 }}>
+                      {stmt.lines.length} rows · source: {stmt.source_type}
+                    </div>
+                    <div style={{ marginTop: 8, display: "flex", flexDirection: "column", gap: 3 }}>
+                      {stmt.lines.slice(0, 6).map((ln) => (
+                        <div
+                          key={ln.id}
+                          style={{
+                            display: "flex",
+                            justifyContent: "space-between",
+                            gap: 8,
+                            fontSize: 11,
+                            fontWeight: ln.row_type === "total" ? 700 : 400,
+                          }}
+                        >
+                          <span
+                            style={{
+                              overflow: "hidden",
+                              textOverflow: "ellipsis",
+                              whiteSpace: "nowrap",
+                            }}
+                          >
+                            {ln.label}
+                          </span>
+                          <span style={{ ...MONO, flexShrink: 0 }}>{ln.values_json[0] || ""}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {inspectorTab === "style" && workspace && (
+              <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                <div style={{ ...SANS, fontSize: 12, fontWeight: 700, color: T.textPrimary }}>
+                  {workspace.style_library.name}
+                </div>
+                <div>
+                  <label style={{ ...SANS, fontSize: 11, color: T.textMuted, fontWeight: 600 }}>
+                    Font Family
+                  </label>
+                  <select
+                    value={styleDraft.font_family || "Liberation Sans"}
+                    onChange={(e) => setStyleDraft((s) => ({ ...s, font_family: e.target.value }))}
+                    style={{
+                      ...SANS,
+                      width: "100%",
+                      marginTop: 4,
+                      padding: "7px 10px",
+                      borderRadius: 6,
+                      border: `1px solid ${T.border}`,
+                      fontSize: 12,
+                    }}
+                  >
+                    <option value="Liberation Sans">Liberation Sans (Clean Modern)</option>
+                    <option value="Liberation Serif">Liberation Serif (Classic Institutional)</option>
+                    <option value="DejaVu Sans Mono">DejaVu Sans Mono (Technical)</option>
+                  </select>
+                </div>
+
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+                  {[
+                    ["primary_color", "Primary / Header"],
+                    ["accent_color", "Accent Rule"],
+                    ["table_header_bg", "Table Header"],
+                    ["table_stripe_bg", "Table Stripe"],
+                  ].map(([key, label]) => (
+                    <div key={key}>
+                      <label style={{ ...SANS, fontSize: 11, color: T.textMuted, fontWeight: 600 }}>
+                        {label}
+                      </label>
+                      <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 4 }}>
+                        <input
+                          type="color"
+                          value={styleDraft[key] || "#0f172a"}
+                          onChange={(e) => setStyleDraft((s) => ({ ...s, [key]: e.target.value }))}
+                          style={{ width: 32, height: 28, border: "none", cursor: "pointer" }}
+                        />
+                        <span style={{ ...MONO, fontSize: 11 }}>{styleDraft[key]}</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+                  <div>
+                    <label style={{ ...SANS, fontSize: 11, color: T.textMuted, fontWeight: 600 }}>
+                      Base Font (pt)
+                    </label>
+                    <input
+                      type="number"
+                      step={0.5}
+                      min={7.5}
+                      max={12}
+                      value={styleDraft.base_font_pt ?? 9.5}
+                      onChange={(e) =>
+                        setStyleDraft((s) => ({ ...s, base_font_pt: Number(e.target.value) }))
+                      }
+                      style={{
+                        ...MONO,
+                        width: "100%",
+                        marginTop: 4,
+                        padding: "7px 8px",
+                        borderRadius: 6,
+                        border: `1px solid ${T.border}`,
+                      }}
+                    />
+                  </div>
+                  <div>
+                    <label style={{ ...SANS, fontSize: 11, color: T.textMuted, fontWeight: 600 }}>
+                      Page Margin (in)
+                    </label>
+                    <input
+                      type="number"
+                      step={0.05}
+                      min={0.4}
+                      max={1.25}
+                      value={styleDraft.margin_in ?? 0.75}
+                      onChange={(e) =>
+                        setStyleDraft((s) => ({ ...s, margin_in: Number(e.target.value) }))
+                      }
+                      style={{
+                        ...MONO,
+                        width: "100%",
+                        marginTop: 4,
+                        padding: "7px 8px",
+                        borderRadius: 6,
+                        border: `1px solid ${T.border}`,
+                      }}
+                    />
+                  </div>
+                </div>
+
+                <button
+                  onClick={handleSaveStyle}
+                  style={{
+                    ...SANS,
+                    width: "100%",
+                    padding: "8px 14px",
+                    borderRadius: 6,
+                    border: "none",
+                    background: T.actionBase,
+                    color: "#fff",
+                    fontSize: 12,
+                    fontWeight: 700,
+                    cursor: "pointer",
+                  }}
+                >
+                  Apply Style Library &amp; Re-render
+                </button>
+              </div>
+            )}
+
+            {inspectorTab === "monikers" && workspace && (
+              <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                <div style={{ ...SANS, fontSize: 11, color: T.textMuted }}>
+                  Dynamic variables injected across cover highlights and Notes Library templates.
+                </div>
+                {Object.entries(monikerDraft).map(([k, v]) => (
+                  <div key={k}>
+                    <label style={{ ...MONO, fontSize: 10, fontWeight: 700, color: T.aiBase }}>
+                      {`{{${k}}}`}
+                    </label>
+                    <input
+                      type="text"
+                      value={v}
+                      onChange={(e) =>
+                        setMonikerDraft((prev) => ({ ...prev, [k]: e.target.value }))
+                      }
+                      style={{
+                        ...SANS,
+                        width: "100%",
+                        marginTop: 3,
+                        padding: "7px 10px",
+                        borderRadius: 6,
+                        border: `1px solid ${T.border}`,
+                        fontSize: 12,
+                      }}
+                    />
+                  </div>
+                ))}
+                <button
+                  onClick={handleSaveMonikers}
+                  style={{
+                    ...SANS,
+                    width: "100%",
+                    marginTop: 6,
+                    padding: "8px 14px",
+                    borderRadius: 6,
+                    border: "none",
+                    background: T.actionBase,
+                    color: "#fff",
+                    fontSize: 12,
+                    fontWeight: 700,
+                    cursor: "pointer",
+                  }}
+                >
+                  Update Monikers &amp; Re-render
+                </button>
+              </div>
+            )}
+          </div>
+        </aside>
+
+        {/* Center Real-Page Typst Viewport */}
+        <main
+          style={{
+            flex: 1,
+            overflowY: "auto",
+            background: "#cbd5e1",
+            padding: "28px 32px",
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
+            gap: 24,
+          }}
+        >
+          {renderingPages && !rendered && (
+            <div style={{ ...SANS, color: T.textPrimary, fontWeight: 600, marginTop: 60 }}>
+              Compiling real print pages via Typst...
+            </div>
+          )}
+          {rendered?.pages.map((svg, idx) => (
+            <div key={idx} style={{ display: "flex", flexDirection: "column", alignItems: "center" }}>
+              <div
+                className="sidewinder-page"
+                style={{
+                  background: "#fff",
+                  boxShadow: "0 10px 30px rgba(15,23,42,0.18)",
+                  borderRadius: 2,
+                  width: `${Math.round(720 * (zoom / 100))}px`,
+                  overflow: "hidden",
+                }}
+                dangerouslySetInnerHTML={{ __html: svg }}
+              />
+              <div style={{ ...MONO, fontSize: 10, color: "#475569", marginTop: 6 }}>
+                Page {idx + 1} of {rendered.page_count} · Typst Engine
+              </div>
+            </div>
+          ))}
+        </main>
+      </div>
+    </div>
+  );
+}
