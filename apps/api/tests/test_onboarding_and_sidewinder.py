@@ -261,3 +261,120 @@ async def test_change_password_flow(api_client: AsyncClient) -> None:
         "/api/v1/auth/login", json={"email": email, "password": "NewSecurePassword2026!"}
     )
     assert new_ok.status_code == 200
+
+
+async def test_multifund_deep_ncsr_harvest_beyond_2500kb(api_client: AsyncClient) -> None:
+    """Verify full-document multi-fund discovery, >2.5MB offset slicing, unit scaling, and lettered Notes."""
+    suffix = uuid4().hex[:8]
+    email = f"multifund-{suffix}@torrance.com"
+    await create_tenant_and_user(
+        slug_prefix=f"mf-{suffix}", email=email, role=UserRole.ADMIN
+    )
+    token = (
+        await api_client.post(
+            "/api/v1/auth/login", json={"email": email, "password": "test-password-123"}
+        )
+    ).json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+
+    # Simulate a realistic multi-megabyte TSR + Schedule of Investments prelude (> 2.6MB before Item 7!)
+    big_prelude = ("<!-- tsr-and-soi-padding -->" * 100_000).encode("utf-8")
+    multi_fund_html = (
+        b"<!DOCTYPE html><html><head><style>body{font-family:Arial;color:#005a32;}</style></head><body>"
+        + big_prelude
+        + b"""
+        <div>Alpha 500 Index Fund</div>
+        <div>Statement of Assets and Liabilities</div>
+        <div>As of June 30, 2026</div>
+        <table>
+          <tr><td>($000s, except shares and per-share amounts)</td><td>Amount</td></tr>
+          <tr><td>Assets</td><td></td></tr>
+          <tr><td>Total Assets</td><td>100,000</td></tr>
+          <tr><td>Total Liabilities</td><td>2,000</td></tr>
+          <tr><td>Net Assets</td><td>98,000</td></tr>
+        </table>
+        <div>Notes to Financial Statements</div>
+        <div><div style="float:left">A.</div><div style="float:left">Alpha 500 Index Fund follows U.S. GAAP significant accounting policies.</div></div>
+        <div><div style="float:left">B.</div><div style="float:left">Advisory fee is 0.05% of net assets.</div></div>
+        """
+        + (b"<!-- fund-gap -->" * 2000)
+        + b"""
+        <div>Beta Growth Index Fund</div>
+        <div>Statement of Assets and Liabilities</div>
+        <div>As of June 30, 2026</div>
+        <table>
+          <tr><td>($000s, except shares and per-share amounts)</td><td>Amount</td></tr>
+          <tr><td>Assets</td><td></td></tr>
+          <tr><td>Investments in Securities</td><td>250,500</td></tr>
+          <tr><td>Total Assets</td><td>255,000</td></tr>
+          <tr><td>Total Liabilities</td><td>5,000</td></tr>
+          <tr><td>Net Assets</td><td>250,000</td></tr>
+        </table>
+        <div>Statement of Operations</div>
+        <table>
+          <tr><td>Six Months Ended June 30, 2026 ($000)</td><td>Amount</td></tr>
+          <tr><td>Investment Income</td><td></td></tr>
+          <tr><td>Dividends</td><td>4,200</td></tr>
+          <tr><td>Total Expenses</td><td>200</td></tr>
+          <tr><td>Net Investment Income</td><td>4,000</td></tr>
+        </table>
+        <div>Statement of Changes in Net Assets</div>
+        <table>
+          <tr><td>Line Item</td><td>Six Months Ended June 30, 2026</td><td>Year Ended December 31, 2025</td></tr>
+          <tr><td>Net Investment Income</td><td>4,000</td><td>7,500</td></tr>
+          <tr><td>Increase (Decrease) in Net Assets</td><td>12,000</td><td>24,000</td></tr>
+        </table>
+        <div>Financial Highlights</div>
+        <table>
+          <tr><td>For a Share Outstanding</td><td>Six Months Ended June 30, 2026</td><td>Year Ended December 31,</td></tr>
+          <tr><td>2025</td><td>2024</td><td>2023</td></tr>
+          <tr><td>Net Asset Value, Beginning of Period</td><td>$100.00</td><td>$92.00</td><td>$85.00</td><td>$78.00</td></tr>
+          <tr><td>Net Asset Value, End of Period</td><td>$108.50</td><td>$100.00</td><td>$92.00</td><td>$85.00</td></tr>
+          <tr><td>Total Return</td><td>8.50%</td><td>9.10%</td><td>8.24%</td><td>8.97%</td></tr>
+        </table>
+        <div>Notes to Financial Statements</div>
+        <div><div style="float:left">A.</div><div style="float:left">Beta Growth Index Fund prepares financial statements in conformity with U.S. GAAP significant accounting policies.</div></div>
+        <div><div style="float:left">B.</div><div style="float:left">The adviser provides investment advisory services under a Funds' Service Agreement at 0.12% per annum.</div></div>
+        <div><div style="float:left">C.</div><div style="float:left">Management has determined that no subsequent events occurred requiring adjustment.</div></div>
+        </body></html>
+        """
+    )
+
+    resp = await api_client.post(
+        "/api/v1/onboarding/sec/import-html",
+        headers=headers,
+        data={
+            "cik": "0000777888",
+            "entity_name": "Multi-Fund Index Trust",
+            "form_type": "N-CSRS",
+            "filing_category": "N_CSR",
+            "accession_number": f"0000777888-26-{suffix}",
+            "report_date": "2026-06-30",
+            "fund_section_index": "1",
+        },
+        files={"file": ("multifund.htm", multi_fund_html, "text/html")},
+    )
+    assert resp.status_code == 201
+    summary = resp.json()
+    assert summary["fund_name"] == "Beta Growth Index Fund"
+    assert summary["fund_code"].endswith("-F2")
+    assert summary["statement_count"] == 4
+    assert summary["note_count"] == 3
+
+    doc_id = summary["document_id"]
+    ws = (await api_client.get(f"/api/v1/sidewinder/documents/{doc_id}", headers=headers)).json()
+    stmt_types = [s["statement_type"] for s in ws["statements"]]
+    assert stmt_types == ["SOA", "SOO", "SCNA", "FINANCIAL_HIGHLIGHTS"]
+    # ($000s) scale multiplied cleanly into exact dollar monikers
+    assert ws["moniker_values"]["NET_ASSETS"] == "$250,000,000.00"
+    assert ws["moniker_values"]["TOTAL_ASSETS"] == "$255,000,000.00"
+    assert ws["moniker_values"]["NET_INVESTMENT_INCOME"] == "$4,000,000.00"
+    assert ws["moniker_values"]["ADVISORY_FEE_RATE"] == "0.12%"
+    assert ws["statements"][0]["columns_json"] == ["Line Item", "Amount"]
+
+    pages_resp = await api_client.get(
+        f"/api/v1/sidewinder/documents/{doc_id}/pages", headers=headers
+    )
+    assert pages_resp.status_code == 200
+    assert pages_resp.json()["page_count"] >= 1
+

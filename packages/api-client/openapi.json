@@ -105,6 +105,11 @@
             "title": "Form Type",
             "type": "string"
           },
+          "fund_section_index": {
+            "default": 0,
+            "title": "Fund Section Index",
+            "type": "integer"
+          },
           "report_date": {
             "anyOf": [
               {
@@ -145,6 +150,42 @@
           "new_password"
         ],
         "title": "ChangePasswordRequest",
+        "type": "object"
+      },
+      "DiscoveredFundItem": {
+        "properties": {
+          "detected_statements": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Detected Statements",
+            "type": "array"
+          },
+          "fund_name": {
+            "title": "Fund Name",
+            "type": "string"
+          },
+          "has_notes": {
+            "title": "Has Notes",
+            "type": "boolean"
+          },
+          "index": {
+            "title": "Index",
+            "type": "integer"
+          },
+          "is_combined_trust": {
+            "title": "Is Combined Trust",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "index",
+          "fund_name",
+          "detected_statements",
+          "has_notes",
+          "is_combined_trust"
+        ],
+        "title": "DiscoveredFundItem",
         "type": "object"
       },
       "DocumentListItem": {
@@ -1104,12 +1145,64 @@
           "filing_category": {
             "$ref": "#/components/schemas/SecFilingCategory",
             "default": "N_CSR"
+          },
+          "fund_section_index": {
+            "default": 0,
+            "maximum": 50.0,
+            "minimum": 0.0,
+            "title": "Fund Section Index",
+            "type": "integer"
           }
         },
         "required": [
           "cik"
         ],
         "title": "SecImportRequest",
+        "type": "object"
+      },
+      "SecInspectResponse": {
+        "properties": {
+          "accession_number": {
+            "title": "Accession Number",
+            "type": "string"
+          },
+          "cik": {
+            "title": "Cik",
+            "type": "string"
+          },
+          "entity_name": {
+            "title": "Entity Name",
+            "type": "string"
+          },
+          "filing_category": {
+            "$ref": "#/components/schemas/SecFilingCategory"
+          },
+          "form_type": {
+            "title": "Form Type",
+            "type": "string"
+          },
+          "funds": {
+            "items": {
+              "$ref": "#/components/schemas/DiscoveredFundItem"
+            },
+            "title": "Funds",
+            "type": "array"
+          },
+          "raw_size_bytes": {
+            "title": "Raw Size Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "cik",
+          "entity_name",
+          "accession_number",
+          "form_type",
+          "filing_category",
+          "raw_size_bytes",
+          "funds"
+        ],
+        "title": "SecInspectResponse",
         "type": "object"
       },
       "SecLookupResponse": {
@@ -1945,6 +2038,76 @@
           }
         ],
         "summary": "Import Sec Filing Html",
+        "tags": [
+          "onboarding"
+        ]
+      }
+    },
+    "/api/v1/onboarding/sec/inspect": {
+      "get": {
+        "description": "Download (and cache) an SEC filing to discover all individual Funds/Series and statements inside it.",
+        "operationId": "inspectSecFiling",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "cik",
+            "required": true,
+            "schema": {
+              "maxLength": 20,
+              "minLength": 1,
+              "title": "Cik",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "accession_number",
+            "required": true,
+            "schema": {
+              "maxLength": 40,
+              "minLength": 5,
+              "title": "Accession Number",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/SecFilingCategory",
+              "default": "N_CSR"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecInspectResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Inspect Sec Filing",
         "tags": [
           "onboarding"
         ]

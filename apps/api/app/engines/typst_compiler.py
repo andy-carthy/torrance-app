@@ -120,11 +120,11 @@ def build_typst_source(
         "",
         # Cover / Executive Header Banner
         f'#block(width: 100%, fill: rgb("{primary_color}"), inset: 18pt, radius: 4pt)[',
-        f'  #text(size: 8pt, weight: "bold", tracking: 1.4pt, fill: rgb("{accent_color}"))[{escape_typst(doc_badge)}]',
+        f'  #text(size: 8pt, weight: "bold", tracking: 1.5pt, fill: rgb("#e2e8f0"))[{escape_typst(doc_badge)}]',
         "  #v(4pt)",
         f'  #text(size: 17pt, weight: "bold", fill: white)[{escape_typst(fund_name)}]',
         "  #v(3pt)",
-        f'  #text(size: 10pt, fill: rgb("#e2e8f0"))[{escape_typst(title)} · {escape_typst(period_label)}]',
+        f'  #text(size: 10pt, fill: rgb("#f1f5f9"))[{escape_typst(title)} · {escape_typst(period_label)}]',
         "]",
         "#v(10pt)",
     ]
@@ -140,7 +140,7 @@ def build_typst_source(
             lines_out.append(
                 f'  box(width: 100%, fill: rgb("{table_stripe_bg}"), stroke: 0.6pt + rgb("{border_color}"), radius: 3pt, inset: 8pt)['
                 f'#text(size: 7pt, weight: "bold", fill: rgb("{muted_color}"))[{pretty_k}] \\ '
-                f'#v(2pt) #text(size: 9.5pt, weight: "bold", fill: rgb("{primary_color}"))[{pretty_v}]],'
+                f'#v(2pt) #text(size: 9pt, weight: "bold", fill: rgb("{primary_color}"))[{pretty_v}]],'
             )
         lines_out.append(")")
         lines_out.append("#v(12pt)")
@@ -148,13 +148,13 @@ def build_typst_source(
     # Financial Statements / Prospectus Tables
     for s_idx, stmt in enumerate(statements):
         if s_idx > 0:
-            lines_out.append("#v(12pt)")
+            lines_out.append("#v(14pt)")
         lines_out.append(
-            f'#block(breakable: false)[#text(size: 12pt, weight: "bold", fill: rgb("{primary_color}"))[{escape_typst(stmt.title)}]'
+            f'#block(sticky: true, breakable: false)[#text(size: 11.5pt, weight: "bold", fill: rgb("{primary_color}"))[{escape_typst(stmt.title)}]'
         )
         if stmt.subtitle:
             lines_out.append(
-                f' \\ #text(size: 8pt, fill: rgb("{muted_color}"))[{escape_typst(stmt.subtitle)}]'
+                f' \\ #text(size: 7.8pt, style: "italic", fill: rgb("{muted_color}"))[{escape_typst(stmt.subtitle)}]'
             )
         lines_out.append(
             f' #v(3pt) #line(length: 100%, stroke: 1.2pt + rgb("{accent_color}"))]'
@@ -162,16 +162,20 @@ def build_typst_source(
         lines_out.append("#v(4pt)")
 
         col_count = max(len(stmt.columns), 2)
-        col_widths = ", ".join(["2.4fr"] + ["1fr"] * (col_count - 1))
+        is_wide = col_count >= 5
+        tbl_font_pt = 7.2 if col_count >= 6 else (7.8 if is_wide else 8.4)
+        hdr_font_pt = 7.0 if col_count >= 6 else 7.8
+        inset_expr = "(x: 4pt, y: 3.5pt)" if is_wide else "(x: 6pt, y: 4.2pt)"
+        label_fr = "2.1fr" if col_count >= 6 else "2.5fr"
+        col_widths = ", ".join([label_fr] + ["1fr"] * (col_count - 1))
         col_align = ", ".join(["left"] + ["right"] * (col_count - 1))
 
         lines_out.append(
-            f"#table(columns: ({col_widths}), align: ({col_align}), inset: (x: 6pt, y: 4.5pt), "
-            f'stroke: (x: none, y: 0.4pt + rgb("{border_color}")),'
+            f"#table(columns: ({col_widths}), align: ({col_align}), inset: {inset_expr}, "
+            f'stroke: (x: none, y: 0.35pt + rgb("{border_color}")),'
         )
-        # Repeating table header across page breaks
         hdr_cells = ", ".join(
-            f'table.cell(fill: rgb("{table_header_bg}"))[#text(size: 8pt, weight: "bold", fill: rgb("{table_header_text}"))[{escape_typst(c)}]]'
+            f'table.cell(fill: rgb("{table_header_bg}"))[#text(size: {hdr_font_pt}pt, weight: "bold", fill: rgb("{table_header_text}"))[{escape_typst(c)}]]'
             for c in stmt.columns[:col_count]
         )
         lines_out.append(f"  table.header({hdr_cells}),")
@@ -187,21 +191,34 @@ def build_typst_source(
             if row_type == "section_header":
                 lines_out.append(
                     f'  table.cell(colspan: {col_count}, fill: rgb("{table_stripe_bg}"))'
-                    f'[#text(size: 8.5pt, weight: "bold", fill: rgb("{primary_color}"))[{escape_typst(label)}]],'
+                    f'[#text(size: {tbl_font_pt}pt, weight: "bold", fill: rgb("{primary_color}"))[{escape_typst(label)}]],'
                 )
                 continue
 
-            is_total = row_type in {"total", "subtotal"}
-            fill_expr = f'fill: rgb("{table_stripe_bg}")' if (r_idx % 2 == 1 and not is_total) else "fill: none"
-            weight_expr = 'weight: "bold"' if is_total else 'weight: "regular"'
-            indent_prefix = "#h(8pt)" if (line.get("indent_level", 0) > 0 and not is_total) else ""
+            is_total = row_type == "total"
+            is_subtotal = row_type == "subtotal"
+            fill_expr = (
+                f'fill: rgb("{table_stripe_bg}")'
+                if (is_total or (r_idx % 2 == 1 and not is_subtotal))
+                else "fill: none"
+            )
+            stroke_expr = (
+                f', stroke: (top: 0.75pt + rgb("{primary_color}"), bottom: 1.5pt + rgb("{primary_color}"), x: none)'
+                if is_total
+                else f', stroke: (top: 0.6pt + rgb("{border_color}"), bottom: 0.6pt + rgb("{border_color}"), x: none)'
+                if is_subtotal
+                else ""
+            )
+            weight_expr = 'weight: "bold"' if (is_total or is_subtotal) else 'weight: "regular"'
+            color_expr = f', fill: rgb("{primary_color}")' if is_total else ""
+            indent_prefix = "#h(8pt)" if (line.get("indent_level", 0) > 0 and not is_total and not is_subtotal) else ""
 
             row_cells = [
-                f'table.cell({fill_expr})[{indent_prefix}#text(size: 8.5pt, {weight_expr})[{escape_typst(label)}]]'
+                f"table.cell({fill_expr}{stroke_expr})[{indent_prefix}#text(size: {tbl_font_pt}pt, {weight_expr}{color_expr})[{escape_typst(label)}]]"
             ]
             for val in vals:
                 row_cells.append(
-                    f'table.cell({fill_expr})[#text(size: 8.5pt, {weight_expr})[{escape_typst(str(val))}]]'
+                    f"table.cell({fill_expr}{stroke_expr})[#text(size: {tbl_font_pt}pt, {weight_expr}{color_expr})[{escape_typst(str(val))}]]"
                 )
             lines_out.append("  " + ", ".join(row_cells) + ",")
 
@@ -217,16 +234,16 @@ def build_typst_source(
             else "Notes to Financial Statements"
         )
         lines_out.append(
-            f'#text(size: 13pt, weight: "bold", fill: rgb("{primary_color}"))[{escape_typst(section_banner)}]'
+            f'#block(sticky: true, breakable: false)[#text(size: 13pt, weight: "bold", fill: rgb("{primary_color}"))[{escape_typst(section_banner)}]'
+            f' #v(2pt) #line(length: 100%, stroke: 1.2pt + rgb("{primary_color}"))]'
         )
-        lines_out.append(f'#v(2pt) #line(length: 100%, stroke: 1.2pt + rgb("{accent_color}"))')
         lines_out.append("#v(8pt)")
 
         for note in notes:
             resolved_body = resolve_monikers(note.body_template, monikers)
             lines_out.append(
-                f'#block(breakable: false)[#text(size: 10.5pt, weight: "bold", fill: rgb("{primary_color}"))[{escape_typst(note.title)}]'
-                f' #h(6pt) #text(size: 7.5pt, fill: rgb("{accent_color}"))[{escape_typst(note.category)}]]'
+                f'#block(sticky: true, breakable: false)[#text(size: 10pt, weight: "bold", fill: rgb("{primary_color}"))[{escape_typst(note.title)}]'
+                f' #h(6pt) #text(size: 7.5pt, fill: rgb("{muted_color}"))[{escape_typst(note.category)}]]'
             )
             lines_out.append("#v(3pt)")
             for para in resolved_body.split("\n\n"):

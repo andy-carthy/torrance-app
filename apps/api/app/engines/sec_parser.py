@@ -1,12 +1,15 @@
-"""Deterministic HTML / iXBRL / CSS parser for SEC N-CSR and Prospectus filings.
+"""Deterministic HTML / CSS structural harvester for SEC N-CSR and Prospectus filings.
 
-Extracts:
-  1. Style Library tokens (fonts, colors, table chrome, margins) from filing CSS
-  2. Canonical Financial Statements & Prospectus Schedules (exact Decimal amounts)
-  3. Notes Library / Prospectus Narrative Sections with detected {{VAR_KEY}} monikers
-  4. Dynamic Moniker dictionary ready for Sidewinder Canonical Document IR
+Operates purely on HTML / CSS structure (no iXBRL dependency):
+  1. Fast full-filing Fund / Series discovery (handles multi-fund trusts up to 30MB+ without truncation)
+  2. Style Library token extraction (fonts, brand colors, table chrome) from filing CSS
+  3. Deep Item 7 GAAP Financial Statements & Prospectus Schedules (multi-row headers, units/scale,
+     exact Decimal amounts, row hierarchy, and per-line lineage)
+  4. Deep Structural Notes Library harvesting (lettered/numbered notes, floating-div normalization,
+     running-header stripping, GAAP categorization, and {{VAR_KEY}} moniker detection)
 """
 
+import html
 import re
 import warnings
 from dataclasses import dataclass, field
@@ -25,9 +28,20 @@ HEX_COLOR_RE = re.compile(r"#([0-9a-fA-F]{6}|[0-9a-fA-F]{3})\b")
 FONT_FAMILY_RE = re.compile(r"font-family\s*:\s*([^;\"']+)", re.IGNORECASE)
 NUMBER_RE = re.compile(r"^\(?\$?\s*-?[\d,]+(?:\.\d+)?\)?%?$")
 PERCENT_RE = re.compile(r"(\d+(?:\.\d+)?)\s*%")
-DOLLAR_BIG_RE = re.compile(r"\$\s*([\d,]+(?:\.\d+)?)")
 
-# Map common SEC filing CSS font stacks to fonts bundled with Typst / Linux containers.
+# Structural anchors for full-filing N-CSR scanning (strict standalone headings, zero prose false positives)
+SOA_TAG_RE = re.compile(
+    r"<(?:div|p|h[1-6]|td|th|span|b|strong)[^>]*>\s*"
+    r"((?:consolidated\s+)?statements?\s+of\s+assets\s+and\s+liabilities(?:\s*\(unaudited\))?)\s*</",
+    re.IGNORECASE,
+)
+NOTES_HEADING_TAG_RE = re.compile(
+    r"<(?:div|p|h[1-6]|td|th|span|b|strong)[^>]*>\s*"
+    r"(notes\s+to\s+(?:consolidated\s+|condensed\s+|semi-annual\s+)?financial\s+statements)\s*</",
+    re.IGNORECASE,
+)
+SHORT_MARKER_RE = re.compile(r"^(?:Note\s+[A-Z0-9]{1,3}\.?|[A-Z]\.|\d{1,2}\.)$")
+
 SERIF_KEYWORDS = ("times", "georgia", "garamond", "cambria", "serif", "palatino")
 MONO_KEYWORDS = ("courier", "consolas", "mono")
 
@@ -49,6 +63,21 @@ DEFAULT_STYLE_TOKENS: dict[str, Any] = {
 
 
 @dataclass
+class DiscoveredFundSection:
+    """A Fund / Series section discovered inside an SEC filing before full parsing."""
+
+    index: int
+    fund_name: str
+    start_offset: int
+    end_offset: int
+    notes_start_offset: int | None
+    notes_end_offset: int | None
+    detected_statements: list[str]
+    has_notes: bool
+    is_combined_trust: bool = False
+
+
+@dataclass
 class ExtractedLine:
     row_order: int
     row_type: StatementRowType
@@ -66,6 +95,7 @@ class ExtractedStatement:
     subtitle: str | None
     columns: list[str]
     lines: list[ExtractedLine]
+    unit_scale: int = 1
 
 
 @dataclass
@@ -85,11 +115,21 @@ class ParsedSecFiling:
     monikers: dict[str, str]
     detected_net_assets: Decimal | None
     detected_fund_type: str
+    selected_fund_name: str | None = None
+    discovered_funds: list[DiscoveredFundSection] = field(default_factory=list)
 
 
 def _clean_text(text: str) -> str:
-    text = text.replace("\xa0", " ").replace("\u200b", "")
-    return re.sub(r"\s+", " ", text).strip()
+    text = html.unescape(text)
+    text = text.replace("\xa0", " ").replace("\u200b", "").replace("\u2003", " ")
+    text = re.sub(r"\s+", " ", text).strip()
+    if text.endswith(" <"):
+        text = text[:-2].strip()
+    return text
+
+
+def _strip_tags(html_snippet: str) -> str:
+    return _clean_text(re.sub(r"<[^>]+>", " ", html_snippet))
 
 
 def _expand_hex(raw: str) -> str:
@@ -102,7 +142,6 @@ def _expand_hex(raw: str) -> str:
 def _is_neutral_color(hex_color: str) -> bool:
     h = hex_color.lstrip("#")
     r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
-    # Skip pure white, near-white, or pure black
     if r > 235 and g > 235 and b > 235:
         return True
     if r < 18 and g < 18 and b < 18:
@@ -112,8 +151,7 @@ def _is_neutral_color(hex_color: str) -> bool:
 
 def extract_style_tokens(raw_html: str) -> dict[str, Any]:
     tokens = dict(DEFAULT_STYLE_TOKENS)
-    # Inspect the first 200KB for style declarations to keep parsing fast on huge filings.
-    sample = raw_html[:200_000]
+    sample = raw_html[:250_000]
 
     fonts = FONT_FAMILY_RE.findall(sample)
     if fonts:
@@ -143,8 +181,10 @@ def extract_style_tokens(raw_html: str) -> dict[str, Any]:
 
 def _parse_decimal(raw: str) -> Decimal | None:
     cleaned = _clean_text(raw)
-    if not cleaned or cleaned in {"—", "-", "--", "N/A", "$", "%"}:
+    if not cleaned or cleaned in {"—", "-", "--", "–", "N/A", "$", "%", "—%"}:
         return None
+    # Strip footnote markers like "1,671,482,134 (a)" or trailing superscript letters
+    cleaned = re.sub(r"\s*\([a-zA-Z]\)\s*$", "", cleaned).strip()
     negative = cleaned.startswith("(") and cleaned.endswith(")")
     stripped = cleaned.strip("()$% \t").replace(",", "")
     if not stripped:
@@ -158,12 +198,271 @@ def _parse_decimal(raw: str) -> Decimal | None:
         return None
 
 
-def _normalize_table_rows(table: Tag, max_rows: int = 45) -> list[list[str]]:
+def _detect_unit_scale(text: str) -> tuple[int, str | None]:
+    low = text.lower()
+    if any(
+        k in low
+        for k in (
+            "$000",
+            "in thousands",
+            "000s",
+            "000's",
+            "000’s",
+            "thousands omitted",
+        )
+    ):
+        return 1000, "($ in thousands)"
+    if any(k in low for k in ("in millions", "$ millions", "millions omitted")):
+        return 1_000_000, "($ in millions)"
+    return 1, None
+
+
+def _is_fund_name_candidate(text: str) -> bool:
+    t = _clean_text(text)
+    if not (5 <= len(t) <= 105):
+        return False
+    low = t.lower()
+    banned = (
+        "statement of",
+        "statements of",
+        "financial statements",
+        "financial highlights",
+        "schedule of",
+        "portfolio of",
+        "notes to",
+        "unaudited",
+        "item 7",
+        "item 1",
+        "contents",
+        "table of contents",
+        "neither the fund",
+        "see accompanying",
+        "six months ended",
+        "year ended",
+        "as of ",
+        "securities loaned",
+        "collateral",
+        "total ",
+    )
+    if any(b in low for b in banned):
+        return False
+    keywords = (
+        "fund",
+        "etf",
+        "trust",
+        "index",
+        "portfolio",
+        "contrafund",
+        "series",
+        "shares",
+        "market",
+        "bond",
+        "equity",
+        "income",
+        "growth",
+        "value",
+        "k6",
+    )
+    return any(k in low for k in keywords)
+
+
+def _extract_fund_name_near(
+    raw_html: str,
+    anchor_pos: int,
+    notes_start: int | None,
+    entity_name: str,
+) -> str | None:
+    pre_html = raw_html[max(0, anchor_pos - 2_500) : anchor_pos]
+    chunks = [
+        _clean_text(c)
+        for c in re.findall(r">([^<]{4,110})<", pre_html)
+        if _clean_text(c)
+    ]
+    for cand in reversed(chunks[-18:]):
+        if _is_fund_name_candidate(cand):
+            return cand
+
+    if notes_start is not None:
+        note_intro = _strip_tags(raw_html[notes_start : notes_start + 5_000])
+        m = re.search(
+            r"([A-Z][A-Za-z0-9&'\-/\s]{3,85}?(?:Fund|ETF|Trust|Portfolio|Contrafund(?:\s+K6)?))"
+            r"\s*(?:\([^)]{1,40}\))?\s+(?:is\s+(?:a\s+|registered|an\s+)|operates\s+as)",
+            note_intro,
+        )
+        if m:
+            cand = re.sub(r"^(?:NOTE\s+\d+\s*[—\-–.:]?\s*)?(?:ORGANIZATION\s*[:.\-—–]?\s*)", "", _clean_text(m.group(1)), flags=re.I).strip()
+            if _is_fund_name_candidate(cand):
+                return cand
+
+    wider_pre = raw_html[max(0, anchor_pos - 160_000) : max(0, anchor_pos - 2_500)]
+    for m in re.finditer(
+        r">((?:Fidelity|Vanguard|iShares|SPDR|Schwab|T\.\s*Rowe|BlackRock|Invesco|PIMCO)"
+        r"[^<]{2,75}(?:Fund|ETF|K6|Contrafund|Portfolio|Index))<",
+        wider_pre,
+    ):
+        cand = _clean_text(m.group(1))
+        if _is_fund_name_candidate(cand):
+            return cand
+
+    return None
+
+
+def _find_notes_headings(raw_html: str) -> list[int]:
+    positions: list[int] = []
+    for m in NOTES_HEADING_TAG_RE.finditer(raw_html):
+        pos = m.start()
+        before = raw_html[max(0, pos - 120) : pos].lower()
+        if "<a " in before and "</a>" not in before:
+            continue
+        after_txt = _strip_tags(raw_html[m.end() : m.end() + 3000])
+        if len(after_txt) < 120:
+            continue
+        if positions and pos - positions[-1] < 15_000:
+            continue
+        positions.append(pos)
+    return positions
+
+
+def discover_filing_funds(
+    raw_bytes: bytes,
+    *,
+    category: SecFilingCategory,
+    entity_name: str,
+) -> list[DiscoveredFundSection]:
+    """Scan the full raw HTML filing quickly to discover all Fund / Series Item 7 sections."""
+    raw_html = raw_bytes.decode("utf-8", errors="ignore")
+    total_len = len(raw_html)
+
+    if category == SecFilingCategory.PROSPECTUS or total_len == 0:
+        return [
+            DiscoveredFundSection(
+                index=0,
+                fund_name=entity_name,
+                start_offset=0,
+                end_offset=min(total_len, 2_500_000),
+                notes_start_offset=None,
+                notes_end_offset=None,
+                detected_statements=["PROSPECTUS"],
+                has_notes=True,
+                is_combined_trust=False,
+            )
+        ]
+
+    # 1. Locate genuine standalone Statement of Assets and Liabilities headings backed by a table
+    soa_anchors: list[tuple[int, str]] = []
+    for m in SOA_TAG_RE.finditer(raw_html):
+        txt = _clean_text(m.group(1))
+        pos = m.start()
+        before = raw_html[max(0, pos - 120) : pos].lower()
+        if "<a " in before and "</a>" not in before:
+            continue
+        nearby = raw_html[max(0, pos - 600) : min(total_len, pos + 20_000)].lower()
+        if "<table" not in nearby:
+            continue
+        min_gap = 95_000 if "statements of assets" in txt.lower() else 15_000
+        if soa_anchors and pos - soa_anchors[-1][0] < min_gap:
+            continue
+        soa_anchors.append((pos, txt))
+
+    notes_positions = _find_notes_headings(raw_html)
+
+    if not soa_anchors:
+        n_start = notes_positions[0] if notes_positions else None
+        n_end = min(total_len, n_start + 250_000) if n_start is not None else None
+        return [
+            DiscoveredFundSection(
+                index=0,
+                fund_name=entity_name,
+                start_offset=0,
+                end_offset=min(total_len, 2_500_000),
+                notes_start_offset=n_start,
+                notes_end_offset=n_end,
+                detected_statements=["OTHER"],
+                has_notes=n_start is not None,
+                is_combined_trust=False,
+            )
+        ]
+
+    is_plural_combined = any("statements of assets" in txt.lower() for _, txt in soa_anchors)
+    soa_anchors = soa_anchors[:20]
+    sections: list[DiscoveredFundSection] = []
+
+    for idx, (pos, _txt) in enumerate(soa_anchors):
+        prev_bound = soa_anchors[idx - 1][0] + 20_000 if idx > 0 else 0
+        start_off = max(prev_bound, pos - 110_000)
+
+        next_soa = soa_anchors[idx + 1][0] if idx + 1 < len(soa_anchors) else total_len
+        end_off = min(
+            next_soa - 110_000 if idx + 1 < len(soa_anchors) else total_len,
+            pos + 750_000,
+        )
+        if end_off <= pos + 30_000:
+            end_off = min(next_soa, pos + 450_000)
+
+        fund_notes_start: int | None = None
+        for np in notes_positions:
+            if pos < np < next_soa:
+                fund_notes_start = np
+                break
+        if fund_notes_start is None and notes_positions:
+            after_all = [np for np in notes_positions if np > pos]
+            if after_all:
+                fund_notes_start = after_all[0]
+
+        fund_notes_end: int | None = None
+        if fund_notes_start is not None:
+            limit_end = next_soa if fund_notes_start < next_soa else total_len
+            fund_notes_end = min(limit_end, fund_notes_start + 350_000)
+
+        window_low = raw_html[start_off:end_off].lower()
+        found_stmts: list[str] = ["SOA"]
+        if "statement of operations" in window_low or "statements of operations" in window_low:
+            found_stmts.append("SOO")
+        if (
+            "statement of changes in net assets" in window_low
+            or "statements of changes in net assets" in window_low
+        ):
+            found_stmts.append("SCNA")
+        if "financial highlights" in window_low:
+            found_stmts.append("FINANCIAL_HIGHLIGHTS")
+        if "schedule of investments" in window_low or "portfolio of investments" in window_low:
+            found_stmts.append("SOI")
+
+        detected_name = _extract_fund_name_near(raw_html, pos, fund_notes_start, entity_name)
+        if not detected_name or (is_plural_combined and detected_name.lower() == entity_name.lower()):
+            if is_plural_combined:
+                detected_name = (
+                    f"{entity_name} (Combined Statements — Group {idx + 1})"
+                    if len(soa_anchors) > 1
+                    else f"{entity_name} (Combined Trust Statements)"
+                )
+            elif len(soa_anchors) > 1:
+                detected_name = f"{entity_name} — Fund {idx + 1}"
+            else:
+                detected_name = entity_name
+
+        sections.append(
+            DiscoveredFundSection(
+                index=idx,
+                fund_name=detected_name,
+                start_offset=start_off,
+                end_offset=end_off,
+                notes_start_offset=fund_notes_start,
+                notes_end_offset=fund_notes_end,
+                detected_statements=found_stmts,
+                has_notes=fund_notes_start is not None,
+                is_combined_trust=is_plural_combined,
+            )
+        )
+
+    return sections
+
+
+def _normalize_table_rows(table: Tag, max_rows: int = 125) -> list[list[str]]:
     """Extract and clean rows from an SEC HTML table, merging split '$'/'%'/'()' cells."""
     raw_rows: list[list[str]] = []
-    for tr in table.find_all("tr")[: max_rows + 15]:
+    for tr in table.find_all("tr")[: max_rows + 25]:
         cells = [_clean_text(td.get_text(" ", strip=True)) for td in tr.find_all(["th", "td"])]
-        # Drop completely empty spacer cells while preserving meaningful columns
         merged: list[str] = []
         i = 0
         while i < len(cells):
@@ -171,14 +470,12 @@ def _normalize_table_rows(table: Tag, max_rows: int = 45) -> list[list[str]]:
             if not cell:
                 i += 1
                 continue
-            # Merge standalone currency prefix "$" or "(" with the next numeric cell
             if cell in {"$", "(", "$("} and i + 1 < len(cells):
                 nxt = cells[i + 1]
                 if nxt:
                     merged.append(f"{cell}{nxt}")
                     i += 2
                     continue
-            # Merge trailing "%" or ")" onto the preceding cell
             if cell in {"%", ")"} and merged:
                 merged[-1] = f"{merged[-1]}{cell}"
                 i += 1
@@ -192,18 +489,42 @@ def _normalize_table_rows(table: Tag, max_rows: int = 45) -> list[list[str]]:
     return raw_rows
 
 
-def _find_preceding_heading(table: Tag) -> str:
-    for prev in table.find_all_previous(["h1", "h2", "h3", "h4", "p", "div", "b", "strong"], limit=8):
+def _find_preceding_headings(table: Tag) -> list[str]:
+    """Collect up to 3 short heading elements immediately above a table, stopping at prior tables."""
+    headings: list[str] = []
+    for prev in table.find_all_previous(
+        ["table", "h1", "h2", "h3", "h4", "p", "div", "b", "strong"], limit=20
+    ):
+        if prev.name == "table":
+            break
+        if prev.find_parent("table") is not None:
+            continue
+        if prev.name == "div" and prev.find(["p", "div", "table"]) is not None:
+            continue
         txt = _clean_text(prev.get_text(" ", strip=True))
-        if 4 <= len(txt) <= 180 and not NUMBER_RE.match(txt):
-            return txt
-    return ""
+        if not txt or NUMBER_RE.match(txt):
+            continue
+        if len(txt) > 130:
+            if headings:
+                break
+            continue
+        if len(txt) >= 4 and txt not in headings:
+            headings.append(txt)
+        if len(headings) >= 3:
+            break
+    headings.reverse()
+    return headings
 
 
 def _classify_table(
-    heading: str, rows: list[list[str]], category: SecFilingCategory
+    headings: list[str], rows: list[list[str]], category: SecFilingCategory
 ) -> tuple[StatementType, str] | None:
-    sample_text = (heading + " " + " ".join(" ".join(r) for r in rows[:6])).lower()
+    heading_text = " ".join(headings).lower()
+    top3_text = " ".join(" ".join(r) for r in rows[:3]).lower()
+    top6_text = " ".join(" ".join(r) for r in rows[:6]).lower()
+    all_labels_text = " ".join(r[0] for r in rows if r).lower()
+    title_zone = f"{heading_text} {top3_text}"
+    sample_text = f"{heading_text} {top6_text}"
 
     if category == SecFilingCategory.PROSPECTUS:
         if any(
@@ -225,99 +546,271 @@ def _classify_table(
             for k in ("average annual total returns", "since inception", "return before taxes")
         ):
             return StatementType.PERFORMANCE_TABLE, "Average Annual Total Returns"
-        if "financial highlights" in sample_text or "net asset value, beginning" in sample_text:
+        if (
+            "financial highlights" in sample_text
+            or "net asset value, beginning" in all_labels_text
+        ):
             return StatementType.FINANCIAL_HIGHLIGHTS, "Financial Highlights"
         return None
 
-    # N-CSR / N-CSRS classification
-    if "statement of assets and liabilities" in sample_text or (
-        "total assets" in sample_text and "net assets" in sample_text
+    # Ignore fair-value Level 1/2/3, Level 3 rollforward, and derivative summary footnote tables
+    if "beginning balance" in top6_text and (
+        "level 3" in sample_text or "transfers into" in all_labels_text or "amortization" in top6_text
     ):
-        return StatementType.SOA, "Statement of Assets and Liabilities"
-    if "statement of operations" in sample_text or (
-        "investment income" in sample_text and "total expenses" in sample_text
-    ):
-        return StatementType.SOO, "Statement of Operations"
-    if "statement of changes in net assets" in sample_text or (
-        "increase (decrease) in net assets" in sample_text
+        return None
+    if "level 1" in top6_text and "level 2" in top6_text and "level 3" in top6_text:
+        return None
+    if "derivative financial instruments" in sample_text or "derivative assets and liabilities" in all_labels_text:
+        return None
+
+    # Pass 1: Explicit Statement Title Match (highest precision — avoids SCNA/FH matching SOO keywords)
+    if "financial highlights" in title_zone or "selected per-share data" in title_zone:
+        return StatementType.FINANCIAL_HIGHLIGHTS, "Financial Highlights"
+    if (
+        "statement of changes in net assets" in title_zone
+        or "statements of changes in net assets" in title_zone
     ):
         return StatementType.SCNA, "Statement of Changes in Net Assets"
-    if "financial highlights" in sample_text or "net asset value, beginning" in sample_text:
+    if "statement of operations" in title_zone or "statements of operations" in title_zone:
+        return StatementType.SOO, "Statement of Operations"
+    if (
+        "statement of assets and liabilities" in title_zone
+        or "statements of assets and liabilities" in title_zone
+    ):
+        return StatementType.SOA, "Statement of Assets and Liabilities"
+
+    # Pass 2: Body Row-Label Heuristics (order matters: FH -> SCNA -> SOA -> SOO -> SOI)
+    if (
+        "net asset value, beginning" in all_labels_text
+        or ("total return" in all_labels_text and "portfolio turnover" in all_labels_text)
+    ):
         return StatementType.FINANCIAL_HIGHLIGHTS, "Financial Highlights"
-    if "schedule of investments" in sample_text or "portfolio of investments" in sample_text:
+    if (
+        "increase (decrease) in net assets" in all_labels_text
+        or "increase in net assets" in all_labels_text
+        or ("from operations" in all_labels_text and "distributions to shareholders" in all_labels_text)
+    ):
+        return StatementType.SCNA, "Statement of Changes in Net Assets"
+    if (
+        "total assets" in all_labels_text
+        and "total liabilities" in all_labels_text
+        and "net assets" in all_labels_text
+    ):
+        return StatementType.SOA, "Statement of Assets and Liabilities"
+    if (
+        ("investment income" in all_labels_text or "total income" in all_labels_text)
+        and ("total expenses" in all_labels_text or "net investment income" in all_labels_text)
+    ):
+        return StatementType.SOO, "Statement of Operations"
+    if (
+        ("schedule of investments" in heading_text or "portfolio of investments" in heading_text)
+        and "total investments" in all_labels_text
+    ):
         return StatementType.SOI, "Schedule of Investments (Summary)"
+
     return None
 
 
 def _classify_row_type(label: str, has_numeric: bool) -> StatementRowType:
     low = label.lower().strip()
-    if not has_numeric and len(label) < 90:
+    if not has_numeric and len(label) < 105:
         return StatementRowType.SECTION_HEADER
-    if low.startswith(("total ", "net assets", "net increase", "net investment income")):
+    if low.startswith(
+        (
+            "total assets",
+            "total liabilities",
+            "net assets",
+            "total ",
+            "net increase",
+            "net decrease",
+            "net investment income",
+            "net realized",
+            "net change in unrealized",
+        )
+    ):
         return StatementRowType.TOTAL
     if "subtotal" in low or low.startswith("net "):
         return StatementRowType.SUBTOTAL
     return StatementRowType.LINE_ITEM
 
 
+def _split_headers_and_data(
+    rows: list[list[str]], max_cols: int
+) -> tuple[list[str], list[list[str]], str | None]:
+    """Stitch multi-row table headers cleanly and extract inline title/unit subtitle rows."""
+    subtitle_parts: list[str] = []
+    idx = 0
+
+    while idx < min(3, len(rows)) and len(rows[idx]) == 1:
+        cell_txt = rows[idx][0]
+        low0 = cell_txt.lower()
+        if any(
+            low0 == sec or low0.startswith(sec + " ")
+            for sec in (
+                "assets",
+                "liabilities",
+                "investment income",
+                "expenses",
+                "income",
+                "operations",
+                "distributions",
+                "capital share",
+            )
+        ):
+            break
+        if len(cell_txt) <= 130:
+            subtitle_parts.append(cell_txt)
+        idx += 1
+
+    header_rows: list[list[str]] = []
+    while idx < len(rows) and len(header_rows) < 3:
+        row = rows[idx]
+        if len(row) == 1:
+            break
+        has_money = any(
+            _parse_decimal(c) is not None
+            and not re.fullmatch(r"(?:19|20)\d{2}", c.strip())
+            for c in row[1:]
+        )
+        if has_money:
+            break
+        header_rows.append(row)
+        idx += 1
+
+    data_rows = rows[idx:] if idx < len(rows) else rows
+
+    if header_rows:
+        if len(header_rows) == 1:
+            hr0 = list(header_rows[0][:max_cols])
+            # When the top-left label cell was empty and stripped (e.g. 3 ETF headers over 4-col table),
+            # prepend "Line Item" so value column headers align over their numeric columns.
+            if len(hr0) == max_cols - 1 and _detect_unit_scale(hr0[0])[0] == 1:
+                cols = ["Line Item", *hr0]
+            else:
+                cols = hr0
+                if _detect_unit_scale(cols[0])[0] > 1:
+                    subtitle_parts.append(cols[0])
+                    cols[0] = "Line Item"
+        else:
+            # Handle Financial Highlights pattern: Row 1 has span headers ("For a Share...", "Six Months Ended...", "Year Ended...")
+            # and Row 2 has historical years ("2025", "2024", "2023", "2022", "2021")
+            last_hr = header_rows[-1]
+            year_cells = [c for c in last_hr if re.fullmatch(r"(?:19|20)\d{2}", c.strip())]
+            if len(header_rows) == 2 and len(year_cells) >= 3 and len(header_rows[0]) <= 3:
+                first_span = [
+                    c for c in header_rows[0]
+                    if "for a share" not in c.lower() and "year ended" not in c.lower() and "years ended" not in c.lower()
+                ]
+                current_col = first_span[0] if first_span else "Current Period"
+                cols = ["Line Item", current_col, *year_cells][:max_cols]
+            else:
+                grid: list[list[str]] = []
+                for hr in header_rows:
+                    padded = list(hr[:max_cols])
+                    if len(padded) < max_cols:
+                        padded = [""] * (max_cols - len(padded)) + padded
+                    grid.append(padded)
+                cols = []
+                for c_i in range(max_cols):
+                    parts = [g[c_i] for g in grid if g[c_i]]
+                    col_name = " ".join(parts).strip()
+                    cols.append(col_name or ("Line Item" if c_i == 0 else f"Col {c_i}"))
+                if _detect_unit_scale(cols[0])[0] > 1:
+                    subtitle_parts.append(cols[0])
+                    cols[0] = "Line Item"
+    else:
+        cols = ["Line Item", "Amount"] if max_cols == 2 else ["Line Item"] + [f"Col {i}" for i in range(1, max_cols)]
+
+    while len(cols) < max_cols:
+        cols.append("Amount" if (max_cols == 2 and len(cols) == 1) else f"Col {len(cols)}")
+
+    if not cols[0] or cols[0].lower() in {"$", "%"}:
+        cols[0] = "Line Item"
+
+    subtitle = " · ".join(dict.fromkeys(subtitle_parts)) if subtitle_parts else None
+    return cols[:max_cols], data_rows, subtitle
+
+
 def _extract_statements(
     soup: BeautifulSoup,
     category: SecFilingCategory,
     form_type: str,
-) -> tuple[list[ExtractedStatement], Decimal | None]:
+) -> tuple[list[ExtractedStatement], dict[str, Decimal]]:
     statements: list[ExtractedStatement] = []
-    seen_types: set[StatementType] = set()
-    detected_net_assets: Decimal | None = None
+    seen_types: dict[StatementType, int] = {}
+    key_metrics: dict[str, Decimal] = {}
 
     tables = soup.find_all("table")
-    fallback_count = 0
+    fallback_candidates: list[tuple[int, list[str], list[list[str]]]] = []
+
     for t_idx, table in enumerate(tables):
-        if len(statements) >= 5:
+        if len(statements) >= 7:
             break
-        rows = _normalize_table_rows(table, max_rows=35)
+        rows = _normalize_table_rows(table, max_rows=120)
         if len(rows) < 3:
             continue
 
-        # Require at least 2 numeric cells so layout tables are ignored.
         numeric_count = sum(
             1 for r in rows for cell in r[1:] if _parse_decimal(cell) is not None
         )
         if numeric_count < 2:
             continue
 
-        heading = _find_preceding_heading(table)
-        classified = _classify_table(heading, rows, category)
+        headings = _find_preceding_headings(table)
+        heading = " · ".join(headings)
+        classified = _classify_table(headings, rows, category)
         if classified is None:
-            if numeric_count >= 4 and fallback_count < 3 and len(statements) < 3:
-                fallback_count += 1
-                stmt_type = StatementType.OTHER
-                canonical_title = heading[:120] if heading else f"Financial Schedule {fallback_count}"
-            else:
-                continue
-        else:
-            stmt_type, canonical_title = classified
-            if stmt_type in seen_types:
-                continue
-            seen_types.add(stmt_type)
+            if numeric_count >= 4 and len(fallback_candidates) < 3:
+                fallback_candidates.append((t_idx, headings, rows))
+            continue
 
-        # Determine consistent column width (cap at 5 columns for crisp PDF print layout)
-        max_cols = min(max(len(r) for r in rows), 5)
-        first_row = rows[0]
-        first_has_nums = any(_parse_decimal(c) is not None for c in first_row[1:])
-        if not first_has_nums and len(first_row) >= 2:
-            columns = first_row[:max_cols]
-            data_rows = rows[1:]
-        else:
-            columns = ["Line Item"] + [f"Col {i}" for i in range(1, max_cols)]
-            data_rows = rows
+        stmt_type, canonical_title = classified
+        max_allowed = 2 if stmt_type == StatementType.FINANCIAL_HIGHLIGHTS else 1
+        if seen_types.get(stmt_type, 0) >= max_allowed:
+            continue
+        seen_types[stmt_type] = seen_types.get(stmt_type, 0) + 1
+        if stmt_type == StatementType.FINANCIAL_HIGHLIGHTS:
+            cls_match = re.search(
+                r"((?:Investor|Admiral|Institutional|ETF|Class\s+[A-Z0-9]+|Retail|Select)\s+Shares?)",
+                heading + " " + " ".join(" ".join(r) for r in rows[:3]),
+                re.IGNORECASE,
+            )
+            if cls_match:
+                canonical_title = f"Financial Highlights — {cls_match.group(1).strip()}"
+            elif seen_types[stmt_type] > 1:
+                canonical_title = f"Financial Highlights ({seen_types[stmt_type]})"
 
-        while len(columns) < max_cols:
-            columns.append(f"Col {len(columns)}")
+        row_cap = 35 if stmt_type == StatementType.SOI else 115
+        col_cap = 7 if stmt_type == StatementType.FINANCIAL_HIGHLIGHTS else 6
+
+        col_counts = sorted(len(r) for r in rows[:40])
+        p90_cols = col_counts[int(len(col_counts) * 0.9)] if col_counts else 2
+        max_cols = max(2, min(p90_cols, col_cap))
+
+        columns, data_rows, table_subtitle = _split_headers_and_data(rows, max_cols)
+        unit_scale, unit_label = _detect_unit_scale(
+            heading + " " + (table_subtitle or "") + " " + " ".join(" ".join(r) for r in rows[:3])
+        )
+
+        # Build crisp subtitle from period/context headings + detected reporting scale
+        sub_parts: list[str] = []
+        for h in headings:
+            if h.lower() != canonical_title.lower() and h not in sub_parts:
+                sub_parts.append(h)
+        if table_subtitle and table_subtitle.lower() != canonical_title.lower():
+            if not any(table_subtitle.lower() in p.lower() for p in sub_parts):
+                sub_parts.append(table_subtitle)
+        if unit_label and not any(
+            "thousand" in s.lower() or "$000" in s.lower() or "million" in s.lower()
+            for s in sub_parts
+        ):
+            sub_parts.append(unit_label)
+        subtitle = " · ".join(sub_parts)[:220] if sub_parts else None
 
         lines: list[ExtractedLine] = []
-        for r_idx, row in enumerate(data_rows[:30]):
+        for r_idx, row in enumerate(data_rows[:row_cap]):
             label = row[0][:480]
-            val_cells = row[1 : max_cols]
+            val_cells = list(row[1:max_cols])
             while len(val_cells) < max_cols - 1:
                 val_cells.append("")
 
@@ -329,13 +822,34 @@ def _extract_statements(
                     break
 
             row_type = _classify_row_type(label, primary_amt is not None)
-            if (
-                detected_net_assets is None
-                and "net assets" in label.lower()
-                and primary_amt is not None
-                and primary_amt > Decimal("1000")
-            ):
-                detected_net_assets = primary_amt
+            low_lbl = label.lower()
+            if primary_amt is not None:
+                scaled_amt = quantize_money(primary_amt * Decimal(unit_scale))
+                if (
+                    stmt_type == StatementType.SOA
+                    and "total assets" in low_lbl
+                    and "TOTAL_ASSETS" not in key_metrics
+                    and scaled_amt > Decimal("1000")
+                ):
+                    key_metrics["TOTAL_ASSETS"] = scaled_amt
+                elif (
+                    stmt_type == StatementType.SOA
+                    and "total liabilities" in low_lbl
+                    and "TOTAL_LIABILITIES" not in key_metrics
+                ):
+                    key_metrics["TOTAL_LIABILITIES"] = scaled_amt
+                elif (
+                    "net assets" in low_lbl
+                    and "NET_ASSETS" not in key_metrics
+                    and scaled_amt > Decimal("1000")
+                ):
+                    key_metrics["NET_ASSETS"] = scaled_amt
+                elif (
+                    stmt_type == StatementType.SOO
+                    and "net investment income" in low_lbl
+                    and "NET_INVESTMENT_INCOME" not in key_metrics
+                ):
+                    key_metrics["NET_INVESTMENT_INCOME"] = scaled_amt
 
             lines.append(
                 ExtractedLine(
@@ -349,6 +863,7 @@ def _extract_statements(
                         "sec_form": form_type,
                         "table_index": t_idx,
                         "row_index": r_idx,
+                        "unit_scale": unit_scale,
                     },
                 )
             )
@@ -358,30 +873,271 @@ def _extract_statements(
                 ExtractedStatement(
                     statement_type=stmt_type,
                     title=canonical_title,
-                    subtitle=heading if heading and heading.lower() != canonical_title.lower() else None,
+                    subtitle=subtitle,
                     columns=columns,
                     lines=lines,
+                    unit_scale=unit_scale,
                 )
             )
 
-    return statements, detected_net_assets
+    # If no canonical GAAP/Prospectus statements were matched (e.g. a 497 supplement or pure TSR),
+    # fall back cleanly to the top rich numeric schedules we saw.
+    if not statements and fallback_candidates:
+        for f_idx, (t_idx, headings, rows) in enumerate(fallback_candidates, start=1):
+            heading = headings[-1] if headings else f"Financial Schedule {f_idx}"
+            col_counts = sorted(len(r) for r in rows[:30])
+            max_cols = max(2, min(col_counts[int(len(col_counts) * 0.9)], 5))
+            columns, data_rows, table_subtitle = _split_headers_and_data(rows, max_cols)
+            unit_scale, unit_label = _detect_unit_scale(heading + " " + (table_subtitle or ""))
+            lines = []
+            for r_idx, row in enumerate(data_rows[:35]):
+                label = row[0][:480]
+                val_cells = list(row[1:max_cols])
+                while len(val_cells) < max_cols - 1:
+                    val_cells.append("")
+                primary_amt = next((_parse_decimal(vc) for vc in val_cells if _parse_decimal(vc) is not None), None)
+                row_type = _classify_row_type(label, primary_amt is not None)
+                lines.append(
+                    ExtractedLine(
+                        row_order=r_idx,
+                        row_type=row_type,
+                        indent_level=1 if row_type == StatementRowType.LINE_ITEM else 0,
+                        label=label,
+                        primary_amount=primary_amt,
+                        values=val_cells,
+                        source_lineage={
+                            "sec_form": form_type,
+                            "table_index": t_idx,
+                            "row_index": r_idx,
+                            "unit_scale": unit_scale,
+                        },
+                    )
+                )
+            if lines:
+                statements.append(
+                    ExtractedStatement(
+                        statement_type=StatementType.OTHER,
+                        title=heading[:120],
+                        subtitle=table_subtitle or unit_label,
+                        columns=columns,
+                        lines=lines,
+                        unit_scale=unit_scale,
+                    )
+                )
+
+    # Sort canonical GAAP statements into standard financial report order
+    order_rank = {
+        StatementType.SOA: 0,
+        StatementType.SOO: 1,
+        StatementType.SCNA: 2,
+        StatementType.FINANCIAL_HIGHLIGHTS: 3,
+        StatementType.SOI: 4,
+        StatementType.FEE_TABLE: 0,
+        StatementType.EXPENSE_EXAMPLE: 1,
+        StatementType.PERFORMANCE_TABLE: 2,
+        StatementType.OTHER: 9,
+    }
+    statements.sort(key=lambda s: order_rank.get(s.statement_type, 8))
+    return statements, key_metrics
 
 
-def _extract_notes_and_monikers(
+def _categorize_note(title: str, body: str) -> str:
+    txt = (title + " " + body[:350]).lower()
+    if any(k in txt for k in ("organization", "basis of presentation", "registered under the investment company")):
+        return "Organization"
+    if any(k in txt for k in ("various inputs", "fair value", "level 1", "level 2", "valuation inputs")):
+        return "Fair Value Measurements"
+    if any(k in txt for k in ("significant accounting", "security valuation", "investment valuation")):
+        return "Significant Accounting Policies"
+    if any(k in txt for k in ("future", "swap", "derivative", "option", "forward")):
+        return "Derivatives & Hedging"
+    if any(k in txt for k in ("subsequent event", "management has determined that no events")):
+        return "Subsequent Events"
+    if any(k in txt for k in ("operating segment", "chief operating decision")):
+        return "Operating Segments"
+    if any(k in txt for k in ("service agreement", "advisory", "management fee", "affiliate", "related part", "central fund")):
+        return "Advisory Fees & Related Parties"
+    if any(k in txt for k in ("tax", "unrealized appreciation", "distribution", "regulated investment company")):
+        return "Taxes & Distributions"
+    if any(k in txt for k in ("securities lending", "security lending", "line of credit", "credit facilit", "interfund")):
+        return "Securities Lending & Credit"
+    if any(k in txt for k in ("capital share", "share transaction", "purchases and sales", "investment transaction", "purchases of investment")):
+        return "Portfolio & Capital Activity"
+    if any(k in txt for k in ("market disruption", "risk", "uncertaint", "concentration", "expense reduction")):
+        return "Risks & Other Disclosures"
+    return "General Disclosures"
+
+
+def _infer_note_title(marker: str, remainder: str, body: str) -> str:
+    """Create a clean human-readable Note title from a lettered/numbered heading."""
+    rem = _clean_text(remainder)
+    if ":" in rem and len(rem.split(":", 1)[0]) <= 65:
+        heading_part = rem.split(":", 1)[0].strip(" .")
+        return f"Note {marker} — {heading_part}"
+    if 3 <= len(rem) <= 78 and not rem.endswith(","):
+        return f"Note {marker} — {rem.rstrip('.')}"
+    cat = _categorize_note("", rem + " " + body[:300])
+    return f"Note {marker} — {cat}"
+
+
+def _extract_structured_ncsr_notes(
+    notes_html: str,
+    *,
+    fund_name: str,
+    entity_name: str,
+    monikers: dict[str, str],
+) -> list[ExtractedNote]:
+    """Parse real numbered/lettered Notes from the fund's Notes to Financial Statements section."""
+    soup = BeautifulSoup(notes_html, "lxml")
+    for junk in soup(["script", "style", "noscript"]):
+        junk.decompose()
+
+    # Stop markers where Notes to Financial Statements end (only matched on standalone headings)
+    stop_phrases = (
+        "report of independent registered public accounting",
+        "item 8.",
+        "item 8:",
+        "board approval of investment advisory",
+        "liquidity risk management program",
+        "tax information (unaudited)",
+        "trustees and officers",
+        "statement of assets and liabilities",
+        "schedule of investments",
+    )
+
+    raw_blocks: list[str] = []
+    for tag in soup.find_all(["h1", "h2", "h3", "h4", "p", "div"]):
+        if tag.find_parent("table") is not None:
+            continue
+        if tag.name == "div" and tag.find(["p", "div", "table"]) is not None:
+            continue
+        txt = _clean_text(tag.get_text(" ", strip=True))
+        if not txt:
+            continue
+        low = txt.lower()
+        if len(txt) <= 95 and any(sp in low for sp in stop_phrases) and len(raw_blocks) > 6:
+            break
+        if (
+            txt.isdigit()
+            or low in {"(unaudited)", "unaudited", "notes to financial statements", "notes to consolidated financial statements"}
+            or low == fund_name.lower()
+            or low == entity_name.lower()
+            or low.startswith("see accompanying notes")
+        ):
+            continue
+        raw_blocks.append(txt)
+        if len(raw_blocks) >= 1_200:
+            break
+
+    # Merge standalone floating markers ("A.", "B.", "1.", "Note 1.") onto the next paragraph
+    blocks: list[str] = []
+    i = 0
+    while i < len(raw_blocks):
+        cur = raw_blocks[i]
+        if SHORT_MARKER_RE.match(cur) and i + 1 < len(raw_blocks):
+            blocks.append(f"{cur} {raw_blocks[i + 1]}")
+            i += 2
+            continue
+        if len(cur) >= 8:
+            blocks.append(cur)
+        i += 1
+
+    # Detect whether top-level notes are lettered (A., B., C. — Vanguard style) or numbered (1., 2., 3. — Fidelity/GAAP)
+    letter_hits = sum(1 for b in blocks if re.match(r"^(?:Note\s+)?[A-H]\.\s+", b))
+    number_hits = sum(1 for b in blocks if re.match(r"^(?:Note\s+)?\d{1,2}\.\s+[A-Z]", b))
+    use_letters = letter_hits >= 2
+
+    grouped: list[tuple[str, str, list[str]]] = []  # (marker, first_line_remainder, paragraphs)
+    intro_paras: list[str] = []
+
+    for b in blocks:
+        if use_letters:
+            m_let = re.match(r"^(?:Note\s+)?([A-Z])\.\s+(.+)$", b)
+            if m_let:
+                marker, rem = m_let.group(1), m_let.group(2)
+                grouped.append((marker, rem, [rem]))
+                continue
+        else:
+            m_num = re.match(r"^(?:Note\s+)?(\d{1,2})\.\s+([A-Z].+)$", b)
+            if m_num:
+                marker, rem = m_num.group(1), m_num.group(2)
+                # If remainder is just a title (short, no verb/colon prose), don't duplicate it as body
+                body_init = [] if len(rem) <= 75 and ":" not in rem else [rem]
+                grouped.append((marker, rem, body_init))
+                continue
+
+        if grouped:
+            grouped[-1][2].append(b)
+        else:
+            intro_paras.append(b)
+
+    # If lettered notes didn't trigger enough sections, fall back to numbered sections
+    if use_letters and len(grouped) < 2 and number_hits >= 2:
+        grouped = []
+        for b in blocks:
+            m_num = re.match(r"^(?:Note\s+)?(\d{1,2})\.\s+([A-Z].+)$", b)
+            if m_num:
+                marker, rem = m_num.group(1), m_num.group(2)
+                body_init = [] if len(rem) <= 75 and ":" not in rem else [rem]
+                grouped.append((marker, rem, body_init))
+            elif grouped:
+                grouped[-1][2].append(b)
+
+    notes: list[ExtractedNote] = []
+    seen_keys: set[str] = set()
+
+    # If there is substantial intro text before Note 1 (e.g. Organization overview), keep it cleanly
+    if intro_paras and not grouped:
+        grouped.append(("1", "Organization & Significant Accounting Policies", intro_paras))
+
+    for idx, (marker, rem, paras) in enumerate(grouped[:14]):
+        clean_paras = [p for p in paras if len(p) >= 20]
+        if not clean_paras:
+            continue
+        body = "\n\n".join(clean_paras)[:3_400]
+        title = _infer_note_title(marker, rem, body)
+        category = _categorize_note(title, body)
+        key = f"note_{marker.lower()}"
+        if key in seen_keys:
+            key = f"note_{marker.lower()}_{idx}"
+        seen_keys.add(key)
+
+        used_monikers: list[str] = []
+        for candidate_name in (fund_name, entity_name):
+            if candidate_name and len(candidate_name) >= 5 and candidate_name in body:
+                body = body.replace(candidate_name, "{{FUND_NAME}}")
+                if "FUND_NAME" not in used_monikers:
+                    used_monikers.append("FUND_NAME")
+
+        if category == "Advisory Fees & Related Parties" and "ADVISORY_FEE_RATE" not in monikers:
+            pct_match = PERCENT_RE.search(body)
+            if pct_match:
+                monikers["ADVISORY_FEE_RATE"] = f"{pct_match.group(1)}%"
+                body = body.replace(pct_match.group(0), "{{ADVISORY_FEE_RATE}}", 1)
+                used_monikers.append("ADVISORY_FEE_RATE")
+
+        notes.append(
+            ExtractedNote(
+                note_key=key,
+                title=title[:140],
+                category=category,
+                body_template=body,
+                detected_monikers=used_monikers,
+            )
+        )
+
+    return notes
+
+
+def _extract_keyword_notes(
     soup: BeautifulSoup,
     *,
     category: SecFilingCategory,
-    entity_name: str,
+    fund_name: str,
     period_label: str,
-    detected_net_assets: Decimal | None,
-) -> tuple[list[ExtractedNote], dict[str, str]]:
-    monikers: dict[str, str] = {
-        "FUND_NAME": entity_name,
-        "PERIOD_END": period_label,
-    }
-    if detected_net_assets is not None:
-        monikers["NET_ASSETS"] = f"${detected_net_assets:,.2f}"
-
+    monikers: dict[str, str],
+) -> list[ExtractedNote]:
+    """Keyword-driven narrative harvester for Prospectuses and non-standard N-CSRs."""
     if category == SecFilingCategory.PROSPECTUS:
         target_sections = [
             ("investment_objective", "Investment Objective", "Fund Summary", ("investment objective",)),
@@ -393,20 +1149,18 @@ def _extract_notes_and_monikers(
         ]
     else:
         target_sections = [
-            ("organization", "Note 1 — Organization & Basis of Presentation", "Significant Accounting Policies", ("organization", "basis of presentation", "significant accounting policies")),
-            ("fair_value", "Note 2 — Security Valuation & Fair Value Hierarchy", "Fair Value Hierarchy", ("security valuation", "fair value", "valuation of investments")),
-            ("advisory_fees", "Note 3 — Investment Advisory Fees & Related Parties", "Related Party Transactions", ("investment advisory", "management fee", "advisory agreement")),
-            ("federal_taxes", "Note 4 — Federal Income Taxes & Distributions", "Tax Disclosures", ("federal income tax", "distributions to shareholders")),
-            ("capital_shares", "Note 5 — Capital Share Transactions", "Capital Activity", ("capital share", "share transactions")),
+            ("organization", "Note 1 — Organization & Basis of Presentation", "Organization", ("organization", "basis of presentation", "significant accounting policies")),
+            ("fair_value", "Note 2 — Security Valuation & Fair Value Hierarchy", "Significant Accounting Policies & Valuation", ("security valuation", "fair value", "valuation of investments")),
+            ("advisory_fees", "Note 3 — Investment Advisory Fees & Related Parties", "Advisory Fees & Related Parties", ("investment advisory", "management fee", "advisory agreement")),
+            ("federal_taxes", "Note 4 — Federal Income Taxes & Distributions", "Taxes & Distributions", ("federal income tax", "distributions to shareholders")),
+            ("capital_shares", "Note 5 — Capital Share Transactions", "Portfolio & Capital Activity", ("capital share", "share transactions")),
             ("subsequent_events", "Note 6 — Subsequent Events", "Subsequent Events", ("subsequent events",)),
         ]
 
-    # Collect clean non-table text blocks so we can match sections deterministically.
     paragraphs: list[str] = []
     for tag in soup.find_all(["h1", "h2", "h3", "h4", "p", "div"]):
         if tag.find_parent("table") is not None:
             continue
-        # Avoid duplicating huge container divs that wrap many child paragraphs.
         if tag.name == "div" and tag.find(["p", "div", "table"]) is not None:
             continue
         txt = _clean_text(tag.get_text(" ", strip=True))
@@ -421,11 +1175,10 @@ def _extract_notes_and_monikers(
         for idx, p in enumerate(paragraphs):
             low = p.lower()
             if len(p) <= 160 and any(kw in low for kw in keywords):
-                # Grab the next 2–3 substantive paragraphs following the heading
                 for nxt in paragraphs[idx + 1 : idx + 6]:
                     if len(nxt) >= 45:
                         matched_chunks.append(nxt)
-                    if len(matched_chunks) >= 2:
+                    if len(matched_chunks) >= 3:
                         break
                 if matched_chunks:
                     break
@@ -436,20 +1189,15 @@ def _extract_notes_and_monikers(
         if not matched_chunks:
             continue
 
-        body = "\n\n".join(matched_chunks)[:1400]
+        body = "\n\n".join(matched_chunks)[:2_000]
         used_monikers: list[str] = []
-
-        # Inject dynamic {{FUND_NAME}} moniker if entity name appears
-        if entity_name in body:
-            body = body.replace(entity_name, "{{FUND_NAME}}")
+        if fund_name in body:
+            body = body.replace(fund_name, "{{FUND_NAME}}")
             used_monikers.append("FUND_NAME")
-
-        # Detect fee/expense percentages for dynamic moniker binding
         if key in {"advisory_fees", "management_adviser"}:
             pct_match = PERCENT_RE.search(body)
             if pct_match:
-                rate_str = f"{pct_match.group(1)}%"
-                monikers["ADVISORY_FEE_RATE"] = rate_str
+                monikers["ADVISORY_FEE_RATE"] = f"{pct_match.group(1)}%"
                 body = body.replace(pct_match.group(0), "{{ADVISORY_FEE_RATE}}", 1)
                 used_monikers.append("ADVISORY_FEE_RATE")
 
@@ -463,7 +1211,6 @@ def _extract_notes_and_monikers(
             )
         )
 
-    # Guarantee at least baseline executive notes even if an SEC filing uses unusual markup
     if not notes:
         if category == SecFilingCategory.PROSPECTUS:
             notes.append(
@@ -483,7 +1230,7 @@ def _extract_notes_and_monikers(
                 ExtractedNote(
                     note_key="basis_of_presentation",
                     title="Note 1 — Basis of Presentation",
-                    category="Significant Accounting Policies",
+                    category="Organization",
                     body_template=(
                         "{{FUND_NAME}} financial statements for the period ended {{PERIOD_END}} "
                         "have been prepared in accordance with U.S. GAAP (ASC Topic 946) "
@@ -493,7 +1240,7 @@ def _extract_notes_and_monikers(
                 )
             )
 
-    return notes, monikers
+    return notes
 
 
 def parse_sec_filing_html(
@@ -503,26 +1250,60 @@ def parse_sec_filing_html(
     form_type: str,
     entity_name: str,
     period_label: str,
+    fund_section_index: int = 0,
 ) -> ParsedSecFiling:
-    # Decode safely and cap huge filings (e.g. 20MB multi-fund N-CSRs) to first 2.5MB for fast parsing.
-    raw_html = raw_bytes[:2_500_000].decode("utf-8", errors="ignore")
+    """Harvest Style Library, full Item 7 GAAP statements, Notes Library, and Monikers."""
+    raw_html = raw_bytes.decode("utf-8", errors="ignore")
     style_tokens = extract_style_tokens(raw_html)
 
-    soup = BeautifulSoup(raw_html, "lxml")
-    for junk in soup(["script", "style", "noscript"]):
+    discovered = discover_filing_funds(raw_bytes, category=category, entity_name=entity_name)
+    chosen = discovered[fund_section_index] if 0 <= fund_section_index < len(discovered) else discovered[0]
+    effective_fund_name = chosen.fund_name or entity_name
+
+    # Parse ONLY the selected fund's Item 7 statements window (fast & untruncated even in 28MB trusts!)
+    stmt_html = raw_html[chosen.start_offset : chosen.end_offset]
+    stmt_soup = BeautifulSoup(stmt_html, "lxml")
+    for junk in stmt_soup(["script", "style", "noscript"]):
         junk.decompose()
 
-    statements, detected_net_assets = _extract_statements(soup, category, form_type)
-    notes, monikers = _extract_notes_and_monikers(
-        soup,
-        category=category,
-        entity_name=entity_name,
-        period_label=period_label,
-        detected_net_assets=detected_net_assets,
-    )
+    statements, key_metrics = _extract_statements(stmt_soup, category, form_type)
 
-    # Infer fund type heuristically from entity name / text
-    name_low = entity_name.lower()
+    monikers: dict[str, str] = {
+        "FUND_NAME": effective_fund_name,
+        "PERIOD_END": period_label,
+    }
+    if "NET_ASSETS" in key_metrics:
+        monikers["NET_ASSETS"] = f"${key_metrics['NET_ASSETS']:,.2f}"
+    if "TOTAL_ASSETS" in key_metrics:
+        monikers["TOTAL_ASSETS"] = f"${key_metrics['TOTAL_ASSETS']:,.2f}"
+    if "NET_INVESTMENT_INCOME" in key_metrics:
+        monikers["NET_INVESTMENT_INCOME"] = f"${key_metrics['NET_INVESTMENT_INCOME']:,.2f}"
+
+    # Harvest Notes: prefer structural Notes to Financial Statements parser for N-CSRs
+    notes: list[ExtractedNote] = []
+    if (
+        category == SecFilingCategory.N_CSR
+        and chosen.notes_start_offset is not None
+        and chosen.notes_end_offset is not None
+    ):
+        notes_html = raw_html[chosen.notes_start_offset : chosen.notes_end_offset]
+        notes = _extract_structured_ncsr_notes(
+            notes_html,
+            fund_name=effective_fund_name,
+            entity_name=entity_name,
+            monikers=monikers,
+        )
+
+    if not notes:
+        notes = _extract_keyword_notes(
+            stmt_soup,
+            category=category,
+            fund_name=effective_fund_name,
+            period_label=period_label,
+            monikers=monikers,
+        )
+
+    name_low = effective_fund_name.lower()
     if "etf" in name_low or "spdr" in name_low or "ishares" in name_low:
         fund_type = "ETF"
     elif "money market" in name_low or "treasury" in name_low:
@@ -539,6 +1320,8 @@ def parse_sec_filing_html(
         statements=statements,
         notes=notes,
         monikers=monikers,
-        detected_net_assets=detected_net_assets,
+        detected_net_assets=key_metrics.get("NET_ASSETS"),
         detected_fund_type=fund_type,
+        selected_fund_name=effective_fund_name,
+        discovered_funds=discovered,
     )

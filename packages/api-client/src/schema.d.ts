@@ -176,6 +176,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/onboarding/sec/inspect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Inspect Sec Filing
+         * @description Download (and cache) an SEC filing to discover all individual Funds/Series and statements inside it.
+         */
+        get: operations["inspectSecFiling"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/onboarding/sec/lookup": {
         parameters: {
             query?: never;
@@ -373,6 +393,11 @@ export interface components {
              * @default N-CSR
              */
             form_type: string;
+            /**
+             * Fund Section Index
+             * @default 0
+             */
+            fund_section_index: number;
             /** Report Date */
             report_date?: string | null;
         };
@@ -382,6 +407,19 @@ export interface components {
             current_password: string;
             /** New Password */
             new_password: string;
+        };
+        /** DiscoveredFundItem */
+        DiscoveredFundItem: {
+            /** Detected Statements */
+            detected_statements: string[];
+            /** Fund Name */
+            fund_name: string;
+            /** Has Notes */
+            has_notes: boolean;
+            /** Index */
+            index: number;
+            /** Is Combined Trust */
+            is_combined_trust: boolean;
         };
         /** DocumentListItem */
         DocumentListItem: {
@@ -796,6 +834,27 @@ export interface components {
             cik: string;
             /** @default N_CSR */
             filing_category: components["schemas"]["SecFilingCategory"];
+            /**
+             * Fund Section Index
+             * @default 0
+             */
+            fund_section_index: number;
+        };
+        /** SecInspectResponse */
+        SecInspectResponse: {
+            /** Accession Number */
+            accession_number: string;
+            /** Cik */
+            cik: string;
+            /** Entity Name */
+            entity_name: string;
+            filing_category: components["schemas"]["SecFilingCategory"];
+            /** Form Type */
+            form_type: string;
+            /** Funds */
+            funds: components["schemas"]["DiscoveredFundItem"][];
+            /** Raw Size Bytes */
+            raw_size_bytes: number;
         };
         /** SecLookupResponse */
         SecLookupResponse: {
@@ -1267,6 +1326,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OnboardingSummaryResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    inspectSecFiling: {
+        parameters: {
+            query: {
+                cik: string;
+                accession_number: string;
+                category?: components["schemas"]["SecFilingCategory"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecInspectResponse"];
                 };
             };
             /** @description Validation Error */

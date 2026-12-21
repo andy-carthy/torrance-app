@@ -23,6 +23,24 @@ interface OnboardingResult {
   steps_completed: string[];
 }
 
+interface DiscoveredFund {
+  index: number;
+  fund_name: string;
+  detected_statements: string[];
+  has_notes: boolean;
+  is_combined_trust: boolean;
+}
+
+interface InspectResult {
+  cik: string;
+  entity_name: string;
+  accession_number: string;
+  form_type: string;
+  filing_category: FilingCategory;
+  raw_size_bytes: number;
+  funds: DiscoveredFund[];
+}
+
 export function SecOnboardingView({
   onOpenSidewinder,
 }: {
@@ -34,6 +52,9 @@ export function SecOnboardingView({
   const [lookupResult, setLookupResult] = useState<any | null>(null);
   const [lookupLoading, setLookupLoading] = useState(false);
   const [lookupError, setLookupError] = useState<string | null>(null);
+
+  const [inspectingAcc, setInspectingAcc] = useState<string | null>(null);
+  const [inspectResult, setInspectResult] = useState<InspectResult | null>(null);
 
   const [importingAcc, setImportingAcc] = useState<string | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
@@ -62,6 +83,7 @@ export function SecOnboardingView({
     setLookupLoading(true);
     setLookupError(null);
     setImportError(null);
+    setInspectResult(null);
     try {
       const { data, error } = await apiClient.GET("/api/v1/onboarding/sec/lookup", {
         params: {
@@ -88,12 +110,47 @@ export function SecOnboardingView({
     }
   };
 
+  const handleInspectFiling = async (
+    cik: string,
+    filingCategory: FilingCategory,
+    accessionNumber: string
+  ) => {
+    setInspectingAcc(accessionNumber);
+    setImportError(null);
+    try {
+      const { data, error } = await apiClient.GET("/api/v1/onboarding/sec/inspect", {
+        params: {
+          query: {
+            cik,
+            accession_number: accessionNumber,
+            category: filingCategory,
+          },
+        },
+      });
+      if (error || !data) {
+        setImportError(
+          typeof error === "object" && error && "detail" in error
+            ? String((error as any).detail)
+            : "Failed to inspect SEC filing structure."
+        );
+      } else {
+        setInspectResult(data as InspectResult);
+      }
+    } catch (err: any) {
+      setImportError(err?.message || "Unexpected error inspecting SEC filing.");
+    } finally {
+      setInspectingAcc(null);
+    }
+  };
+
   const handleImportFiling = async (
     cik: string,
     filingCategory: FilingCategory,
-    accessionNumber?: string
+    accessionNumber?: string,
+    fundSectionIndex: number = 0
   ) => {
-    setImportingAcc(accessionNumber || filingCategory);
+    const busyKey = accessionNumber ? `${accessionNumber}:${fundSectionIndex}` : filingCategory;
+    setImportingAcc(busyKey);
     setImportError(null);
     setSummary(null);
     try {
@@ -102,6 +159,7 @@ export function SecOnboardingView({
           cik,
           filing_category: filingCategory,
           accession_number: accessionNumber ?? null,
+          fund_section_index: fundSectionIndex,
         },
       });
       if (error || !data) {
@@ -502,6 +560,162 @@ export function SecOnboardingView({
                 </div>
               </div>
 
+              {inspectResult && inspectResult.cik === lookupResult.cik && (
+                <div
+                  className="fade-in"
+                  style={{
+                    padding: "16px 20px",
+                    background: T.appBg,
+                    borderBottom: `1px solid ${T.border}`,
+                  }}
+                >
+                  <div
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      marginBottom: 12,
+                      flexWrap: "wrap",
+                      gap: 8,
+                    }}
+                  >
+                    <div>
+                      <div style={{ ...SANS, fontSize: 13, fontWeight: 700, color: T.textPrimary }}>
+                        Discovered {inspectResult.funds.length}{" "}
+                        {inspectResult.funds.length === 1 ? "Fund Section" : "Funds / Series"} in{" "}
+                        {inspectResult.form_type} ({inspectResult.accession_number})
+                      </div>
+                      <div style={{ ...MONO, fontSize: 11, color: T.textMuted, marginTop: 2 }}>
+                        Full filing size: {(inspectResult.raw_size_bytes / (1024 * 1024)).toFixed(2)} MB ·
+                        Item 7 GAAP statements & structured Notes indexed without truncation
+                      </div>
+                    </div>
+                    <button
+                      onClick={() => setInspectResult(null)}
+                      style={{
+                        ...SANS,
+                        fontSize: 11,
+                        fontWeight: 600,
+                        padding: "4px 10px",
+                        borderRadius: 5,
+                        border: `1px solid ${T.border}`,
+                        background: "#fff",
+                        color: T.textMuted,
+                        cursor: "pointer",
+                      }}
+                    >
+                      Close
+                    </button>
+                  </div>
+                  <div
+                    style={{
+                      display: "grid",
+                      gridTemplateColumns: "repeat(auto-fill, minmax(290px, 1fr))",
+                      gap: 10,
+                    }}
+                  >
+                    {inspectResult.funds.map((fundItem) => {
+                      const key = `${inspectResult.accession_number}:${fundItem.index}`;
+                      const busy = importingAcc === key;
+                      return (
+                        <div
+                          key={fundItem.index}
+                          style={{
+                            background: "#fff",
+                            border: `1px solid ${T.border}`,
+                            borderRadius: 8,
+                            padding: "12px 14px",
+                            display: "flex",
+                            flexDirection: "column",
+                            justifyContent: "space-between",
+                            gap: 10,
+                          }}
+                        >
+                          <div>
+                            <div
+                              style={{
+                                ...SANS,
+                                fontSize: 13,
+                                fontWeight: 700,
+                                color: T.textPrimary,
+                              }}
+                            >
+                              {fundItem.fund_name}
+                            </div>
+                            <div
+                              style={{
+                                display: "flex",
+                                flexWrap: "wrap",
+                                gap: 4,
+                                marginTop: 6,
+                              }}
+                            >
+                              {fundItem.detected_statements.map((st) => (
+                                <span
+                                  key={st}
+                                  style={{
+                                    ...MONO,
+                                    fontSize: 9.5,
+                                    fontWeight: 700,
+                                    padding: "2px 6px",
+                                    borderRadius: 4,
+                                    background: T.okBg,
+                                    color: T.okBase,
+                                    border: `1px solid ${T.okBorder}`,
+                                  }}
+                                >
+                                  {st === "FINANCIAL_HIGHLIGHTS" ? "FIN. HIGHLIGHTS" : st}
+                                </span>
+                              ))}
+                              {fundItem.has_notes && (
+                                <span
+                                  style={{
+                                    ...MONO,
+                                    fontSize: 9.5,
+                                    fontWeight: 700,
+                                    padding: "2px 6px",
+                                    borderRadius: 4,
+                                    background: T.aiBg,
+                                    color: T.aiBase,
+                                    border: `1px solid ${T.aiBorder}`,
+                                  }}
+                                >
+                                  NOTES
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                          <button
+                            disabled={!!importingAcc}
+                            onClick={() =>
+                              handleImportFiling(
+                                inspectResult.cik,
+                                inspectResult.filing_category,
+                                inspectResult.accession_number,
+                                fundItem.index
+                              )
+                            }
+                            style={{
+                              ...SANS,
+                              fontSize: 11.5,
+                              fontWeight: 700,
+                              padding: "7px 12px",
+                              borderRadius: 6,
+                              border: "none",
+                              background: busy ? T.textMuted : T.actionBase,
+                              color: "#fff",
+                              cursor: importingAcc ? "wait" : "pointer",
+                            }}
+                          >
+                            {busy ? "Harvesting Fund..." : "Harvest This Fund →"}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               <div style={{ overflowX: "auto" }}>
                 <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
                   <thead>
@@ -529,7 +743,8 @@ export function SecOnboardingView({
                   <tbody>
                     {lookupResult.filings.map((f: any) => {
                       const isPros = f.filing_category === "PROSPECTUS";
-                      const busy = importingAcc === f.accession_number;
+                      const busy = importingAcc === `${f.accession_number}:0`;
+                      const inspecting = inspectingAcc === f.accession_number;
                       return (
                         <tr
                           key={f.accession_number}
@@ -568,7 +783,7 @@ export function SecOnboardingView({
                               ...MONO,
                               fontSize: 11,
                               padding: "10px 14px",
-                              maxWidth: 220,
+                              maxWidth: 200,
                               overflow: "hidden",
                               textOverflow: "ellipsis",
                               whiteSpace: "nowrap",
@@ -583,14 +798,41 @@ export function SecOnboardingView({
                               {f.primary_document} ↗
                             </a>
                           </td>
-                          <td style={{ padding: "10px 14px", textAlign: "right" }}>
+                          <td style={{ padding: "10px 14px", textAlign: "right", whiteSpace: "nowrap" }}>
+                            {!isPros && (
+                              <button
+                                disabled={!!inspectingAcc || !!importingAcc}
+                                onClick={() =>
+                                  handleInspectFiling(
+                                    lookupResult.cik,
+                                    f.filing_category,
+                                    f.accession_number
+                                  )
+                                }
+                                style={{
+                                  ...SANS,
+                                  fontSize: 11,
+                                  fontWeight: 600,
+                                  padding: "6px 10px",
+                                  borderRadius: 5,
+                                  border: `1px solid ${T.border}`,
+                                  background: "#fff",
+                                  color: T.textPrimary,
+                                  cursor: inspectingAcc ? "wait" : "pointer",
+                                  marginRight: 6,
+                                }}
+                              >
+                                {inspecting ? "Scanning..." : "Inspect Funds"}
+                              </button>
+                            )}
                             <button
                               disabled={!!importingAcc}
                               onClick={() =>
                                 handleImportFiling(
                                   lookupResult.cik,
                                   f.filing_category,
-                                  f.accession_number
+                                  f.accession_number,
+                                  0
                                 )
                               }
                               style={{

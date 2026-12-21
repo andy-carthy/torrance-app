@@ -1,5 +1,6 @@
 """Automated SEC EDGAR Onboarding API (N-CSR & Prospectus -> Fund, Statements, Notes, Style, Sidewinder)."""
 
+from collections import OrderedDict
 from datetime import date
 from decimal import Decimal
 from typing import Any
@@ -23,7 +24,7 @@ from app.engines.sec_edgar import (
     normalize_cik,
     pick_best_filing_candidate,
 )
-from app.engines.sec_parser import parse_sec_filing_html
+from app.engines.sec_parser import discover_filing_funds, parse_sec_filing_html
 from app.models.fs import Statement, StatementLine, StatementSourceType
 from app.models.raw import SecFiling, SecFilingCategory
 from app.models.ref import (
@@ -43,6 +44,26 @@ from app.models.sidewinder import (
 )
 
 router = APIRouter(prefix="/onboarding", tags=["onboarding"])
+
+# Small in-memory LRU cache (max 4 recent EDGAR downloads) so Inspect -> Import avoids re-downloading 20MB+ filings.
+_FILING_DOWNLOAD_CACHE: OrderedDict[tuple[str, str], tuple[bytes, str]] = OrderedDict()
+_MAX_CACHED_FILINGS = 4
+
+
+def _cache_get(cik10: str, accession: str) -> tuple[bytes, str] | None:
+    key = (cik10, accession)
+    val = _FILING_DOWNLOAD_CACHE.get(key)
+    if val is not None:
+        _FILING_DOWNLOAD_CACHE.move_to_end(key)
+    return val
+
+
+def _cache_put(cik10: str, accession: str, raw_bytes: bytes, source_url: str) -> None:
+    key = (cik10, accession)
+    _FILING_DOWNLOAD_CACHE[key] = (raw_bytes, source_url)
+    _FILING_DOWNLOAD_CACHE.move_to_end(key)
+    while len(_FILING_DOWNLOAD_CACHE) > _MAX_CACHED_FILINGS:
+        _FILING_DOWNLOAD_CACHE.popitem(last=False)
 
 
 class SampleCikItem(BaseModel):
@@ -72,10 +93,29 @@ class SecLookupResponse(BaseModel):
     filings: list[SecFilingOptionResponse]
 
 
+class DiscoveredFundItem(BaseModel):
+    index: int
+    fund_name: str
+    detected_statements: list[str]
+    has_notes: bool
+    is_combined_trust: bool
+
+
+class SecInspectResponse(BaseModel):
+    cik: str
+    entity_name: str
+    accession_number: str
+    form_type: str
+    filing_category: SecFilingCategory
+    raw_size_bytes: int
+    funds: list[DiscoveredFundItem]
+
+
 class SecImportRequest(BaseModel):
     cik: str = Field(min_length=1, max_length=20)
     filing_category: SecFilingCategory = SecFilingCategory.N_CSR
     accession_number: str | None = None
+    fund_section_index: int = Field(default=0, ge=0, le=50)
 
 
 class OnboardingSummaryResponse(BaseModel):
@@ -100,6 +140,13 @@ def get_sec_client() -> SecEdgarClient:
     return SecEdgarClient()
 
 
+def _build_fund_code(cik10: str, fund_section_index: int, multi_fund: bool) -> str:
+    base = f"SEC-{cik10[-6:]}"
+    if multi_fund:
+        return f"{base}-F{fund_section_index + 1}"
+    return base
+
+
 async def _persist_imported_filing(
     *,
     session: AsyncSession,
@@ -115,6 +162,7 @@ async def _persist_imported_filing(
     primary_document: str,
     source_url: str,
     raw_bytes: bytes,
+    fund_section_index: int = 0,
 ) -> OnboardingSummaryResponse:
     effective_date = report_date or filing_date or date.today()
     period_label = effective_date.strftime("%B %d, %Y")
@@ -126,7 +174,10 @@ async def _persist_imported_filing(
         form_type=form_type,
         entity_name=entity_name,
         period_label=period_label,
+        fund_section_index=fund_section_index,
     )
+    resolved_fund_name = (parsed.selected_fund_name or entity_name).strip()
+    is_multi_fund = len(parsed.discovered_funds) > 1
 
     # 1. Archive immutable raw filing in S3-compatible object storage
     storage_key = tenant_object_key(
@@ -137,7 +188,7 @@ async def _persist_imported_filing(
     storage.put_bytes(storage_key, raw_bytes, content_type="text/html; charset=utf-8")
 
     # 2. Create or reuse ref.funds anchor (lifecycle_status = CONFIGURING)
-    fund_code = f"SEC-{cik10[-6:]}"
+    fund_code = _build_fund_code(cik10, fund_section_index, is_multi_fund)
     fund = (
         await session.execute(select(Fund).where(Fund.fund_code == fund_code))
     ).scalar_one_or_none()
@@ -145,7 +196,7 @@ async def _persist_imported_filing(
         fund = Fund(
             tenant_id=principal.tenant_id,
             fund_code=fund_code,
-            name=entity_name,
+            name=resolved_fund_name,
             client_name=entity_name,
             series=f"CIK {cik10}",
             fund_type=parsed.detected_fund_type,
@@ -156,8 +207,11 @@ async def _persist_imported_filing(
         )
         session.add(fund)
         await session.flush()
-    elif parsed.detected_net_assets and fund.net_assets == Decimal("0.0000"):
-        fund.net_assets = quantize_money(parsed.detected_net_assets)
+    else:
+        if resolved_fund_name and fund.name != resolved_fund_name:
+            fund.name = resolved_fund_name
+        if parsed.detected_net_assets and parsed.detected_net_assets > Decimal("0"):
+            fund.net_assets = quantize_money(parsed.detected_net_assets)
 
     # 3. Create or reuse reporting period
     period = (
@@ -285,6 +339,8 @@ async def _persist_imported_filing(
         "sec_form": form_type,
         "cik": cik10,
         "accession_number": accession_number,
+        "fund_section_index": fund_section_index,
+        "selected_fund_name": resolved_fund_name,
         "statement_ids": created_stmt_ids,
         "note_ids": created_note_ids,
     }
@@ -317,6 +373,8 @@ async def _persist_imported_filing(
             "form_type": form_type,
             "filing_category": filing_category.value,
             "fund_id": str(fund.id),
+            "fund_name": resolved_fund_name,
+            "fund_section_index": fund_section_index,
             "statements": len(created_stmt_ids),
             "notes": len(created_note_ids),
         },
@@ -340,9 +398,9 @@ async def _persist_imported_filing(
         steps_completed=[
             f"Fetched SEC {form_type} ({accession_number})",
             "Archived raw filing to object storage",
-            f"Bootstrapped fund '{fund.fund_code}' ({fund.lifecycle_status})",
-            f"Extracted {len(created_stmt_ids)} statement/schedule tables",
-            f"Built {len(created_note_ids)} Notes Library sections & {len(parsed.monikers)} monikers",
+            f"Harvested fund '{fund.name}' ({fund.fund_code} · {fund.lifecycle_status})",
+            f"Extracted {len(created_stmt_ids)} GAAP statement/schedule tables",
+            f"Built {len(created_note_ids)} structured Notes Library sections & {len(parsed.monikers)} monikers",
             "Extracted Style Library & compiled Sidewinder Document IR",
         ],
     )
@@ -402,6 +460,72 @@ async def lookup_sec_entity(
     )
 
 
+@router.get("/sec/inspect", response_model=SecInspectResponse, operation_id="inspectSecFiling")
+async def inspect_sec_filing(
+    cik: str = Query(min_length=1, max_length=20),
+    accession_number: str = Query(min_length=5, max_length=40),
+    category: SecFilingCategory = Query(default=SecFilingCategory.N_CSR),
+    _principal: AuthenticatedPrincipal = Depends(get_current_principal),
+    sec_client: SecEdgarClient = Depends(get_sec_client),
+) -> SecInspectResponse:
+    """Download (and cache) an SEC filing to discover all individual Funds/Series and statements inside it."""
+    try:
+        profile = await sec_client.lookup_entity(cik, category_filter=category)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Failed to query SEC EDGAR for CIK {cik}: {exc}",
+        ) from exc
+
+    target = next((f for f in profile.filings if f.accession_number == accession_number), None)
+    if target is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Accession {accession_number} not found in recent {category.value} filings for CIK {profile.cik}",
+        )
+
+    cached = _cache_get(profile.cik, target.accession_number)
+    if cached is not None:
+        raw_bytes, _source_url = cached
+    else:
+        try:
+            raw_bytes, source_url = await sec_client.fetch_filing_bytes(
+                profile.cik, target.accession_number, target.primary_document
+            )
+            _cache_put(profile.cik, target.accession_number, raw_bytes, source_url)
+        except Exception as exc:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=f"Failed to download SEC filing document: {exc}",
+            ) from exc
+
+    discovered = discover_filing_funds(
+        raw_bytes,
+        category=target.filing_category,
+        entity_name=profile.entity_name,
+    )
+    return SecInspectResponse(
+        cik=profile.cik,
+        entity_name=profile.entity_name,
+        accession_number=target.accession_number,
+        form_type=target.form_type,
+        filing_category=target.filing_category,
+        raw_size_bytes=len(raw_bytes),
+        funds=[
+            DiscoveredFundItem(
+                index=f.index,
+                fund_name=f.fund_name,
+                detected_statements=f.detected_statements,
+                has_notes=f.has_notes,
+                is_combined_trust=f.is_combined_trust,
+            )
+            for f in discovered
+        ],
+    )
+
+
 @router.post(
     "/sec/import",
     response_model=OnboardingSummaryResponse,
@@ -445,15 +569,20 @@ async def import_sec_filing(
             ),
         )
 
-    try:
-        raw_bytes, source_url = await sec_client.fetch_filing_bytes(
-            profile.cik, target.accession_number, target.primary_document
-        )
-    except Exception as exc:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Failed to download SEC filing document: {exc}",
-        ) from exc
+    cached = _cache_get(profile.cik, target.accession_number)
+    if cached is not None:
+        raw_bytes, source_url = cached
+    else:
+        try:
+            raw_bytes, source_url = await sec_client.fetch_filing_bytes(
+                profile.cik, target.accession_number, target.primary_document
+            )
+            _cache_put(profile.cik, target.accession_number, raw_bytes, source_url)
+        except Exception as exc:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=f"Failed to download SEC filing document: {exc}",
+            ) from exc
 
     return await _persist_imported_filing(
         session=session,
@@ -469,6 +598,7 @@ async def import_sec_filing(
         primary_document=target.primary_document,
         source_url=source_url,
         raw_bytes=raw_bytes,
+        fund_section_index=body.fund_section_index,
     )
 
 
@@ -485,6 +615,7 @@ async def import_sec_filing_html(
     filing_category: SecFilingCategory = Form(SecFilingCategory.N_CSR),
     accession_number: str = Form(...),
     report_date: date | None = Form(default=None),
+    fund_section_index: int = Form(0),
     file: UploadFile = File(...),
     principal: AuthenticatedPrincipal = Depends(
         require_roles(UserRole.ADMIN, UserRole.CONTROLLER, UserRole.PREPARER)
@@ -516,4 +647,5 @@ async def import_sec_filing_html(
         primary_document=filename,
         source_url=f"upload://{filename}",
         raw_bytes=raw_bytes,
+        fund_section_index=fund_section_index,
     )
