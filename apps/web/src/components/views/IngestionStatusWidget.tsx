@@ -1,12 +1,196 @@
 import React, { useState, useCallback, useMemo } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { T, MONO, SANS } from '../../theme/tokens';
 import { MAPPING_SESSIONS } from '../../data/feeds/gl';
 import { RawDataModal } from '../modals/RawDataModal';
 import { UploadModal } from '../modals/UploadModal';
+import { TemplateConfigScreen } from './TemplateConfigScreen';
+import { stpApi, type StpFundGroup, type StpIngestionFeed } from '../../lib/stpApi';
 import type { IngestionFeed, TeamMember } from '../../types';
 import type { CSSProperties } from 'react';
 
-export function IngestionStatusWidget({feeds, setFeeds, onGoToDashboard, onOpenMapping, onGoToExceptions, currentUser, setView}) {
+export function IngestionStatusWidget(props: any) {
+  if (props.isRealMode) {
+    return (
+      <RealIngestionStatusView
+        onOpenFundWorkspace={props.onOpenFundWorkspace}
+        onOpenOnboarding={props.onOpenOnboarding}
+      />
+    );
+  }
+  return <PrototypeIngestionStatusWidget {...props} />;
+}
+
+function RealIngestionStatusView({
+  onOpenFundWorkspace,
+  onOpenOnboarding,
+}: {
+  onOpenFundWorkspace?: (fundDbId: string, tab?: string) => void;
+  onOpenOnboarding?: () => void;
+}) {
+  const [groupFilter, setGroupFilter] = useState<string>("");
+  const [search, setSearch] = useState<string>("");
+  const [showTemplateStudio, setShowTemplateStudio] = useState(false);
+
+  const { data: groups = [] } = useQuery<StpFundGroup[]>({
+    queryKey: ["stp-fund-groups"],
+    queryFn: () => stpApi.listFundGroups(),
+  });
+
+  const { data: feeds = [], isLoading, refetch } = useQuery<StpIngestionFeed[]>({
+    queryKey: ["stp-feeds", groupFilter],
+    queryFn: () => stpApi.listFeeds(groupFilter || undefined),
+  });
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return feeds;
+    return feeds.filter(
+      (f) =>
+        f.fund_name.toLowerCase().includes(q) ||
+        f.client_name.toLowerCase().includes(q) ||
+        f.filename.toLowerCase().includes(q) ||
+        f.source_system.toLowerCase().includes(q)
+    );
+  }, [feeds, search]);
+
+  return (
+    <div style={{ padding: "22px 26px", maxWidth: 1320, margin: "0 auto" }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", gap: 14, flexWrap: "wrap", marginBottom: 18 }}>
+        <div>
+          <h1 style={{ ...SANS, fontSize: 20, fontWeight: 700, margin: 0, color: T.textPrimary }}>
+            Data Hub · Raw Feed Ingestion &amp; STP Pipeline
+          </h1>
+          <div style={{ ...SANS, fontSize: 12.5, color: T.textMuted, marginTop: 3 }}>
+            Live immutable `raw.ingestion_batches` segregated by Client / Fund Group. Click any feed to trace raw GL → Workpapers → Financial Statements → Sidewinder PDF.
+          </div>
+        </div>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <button
+            onClick={() => setShowTemplateStudio(true)}
+            style={{ ...SANS, fontSize: 12, fontWeight: 700, padding: "8px 14px", borderRadius: 6, border: `1px solid ${T.aiBorder}`, background: T.aiBg, color: T.aiBase, cursor: "pointer" }}
+          >
+            ⚙ Multi-Tier Templates &amp; Group STP
+          </button>
+          {onOpenOnboarding && (
+            <button
+              onClick={onOpenOnboarding}
+              style={{ ...SANS, fontSize: 12, fontWeight: 700, padding: "8px 14px", borderRadius: 6, border: "none", background: T.actionBase, color: "#fff", cursor: "pointer" }}
+            >
+              + Bulk Fund Onboarding Wizard
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Filters & Segregated Group Selector */}
+      <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", marginBottom: 16 }}>
+        <input
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Search fund, client, file, or source system..."
+          style={{ ...SANS, fontSize: 12, padding: "7px 12px", borderRadius: 6, border: `1px solid ${T.border}`, width: 280 }}
+        />
+        <select
+          value={groupFilter}
+          onChange={(e) => setGroupFilter(e.target.value)}
+          style={{ ...SANS, fontSize: 12, padding: "7px 12px", borderRadius: 6, border: `1px solid ${T.border}`, background: "#fff" }}
+        >
+          <option value="">All Accessible Client / Fund Groups ({groups.length})</option>
+          {groups.map((g) => (
+            <option key={g.id} value={g.id}>
+              🔒 {g.client_name} · {g.group_name} ({g.fund_count} funds)
+            </option>
+          ))}
+        </select>
+        <button
+          onClick={() => refetch()}
+          style={{ ...SANS, fontSize: 11.5, fontWeight: 600, padding: "7px 12px", borderRadius: 6, border: `1px solid ${T.border}`, background: "#fff", cursor: "pointer" }}
+        >
+          ↻ Refresh
+        </button>
+        <span style={{ ...MONO, fontSize: 11, color: T.textMuted, marginLeft: "auto" }}>
+          {filtered.length} immutable batch(es)
+        </span>
+      </div>
+
+      <div style={{ background: T.cardBg, border: `1px solid ${T.border}`, borderRadius: 10, overflow: "hidden" }}>
+        {isLoading ? (
+          <div style={{ padding: 32, textAlign: "center", ...SANS, color: T.textMuted }}>
+            Loading live PostgreSQL ingestion batches...
+          </div>
+        ) : filtered.length === 0 ? (
+          <div style={{ padding: 36, textAlign: "center", ...SANS, color: T.textMuted }}>
+            No raw Trial Balance or Holdings feeds ingested yet for this selection. Open any fund&apos;s Data Explorer tab to upload a CSV or Excel feed.
+          </div>
+        ) : (
+          <table style={{ width: "100%", borderCollapse: "collapse" }}>
+            <thead>
+              <tr style={{ background: T.navyHeader, color: "#fff" }}>
+                {["Fund", "Client / Isolation Group", "Feed Type", "Payload File", "Source System", "Rows", "Status", "Actions"].map((h) => (
+                  <th key={h} style={{ ...SANS, fontSize: 10.5, fontWeight: 700, padding: "10px 12px", textAlign: h === "Rows" ? "right" : "left", whiteSpace: "nowrap" }}>
+                    {h}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {filtered.map((f, idx) => (
+                <tr key={f.id} style={{ background: idx % 2 === 1 ? "#f8fafc" : "#fff", borderBottom: `1px solid ${T.border}` }}>
+                  <td style={{ padding: "10px 12px" }}>
+                    <div style={{ ...SANS, fontSize: 12.5, fontWeight: 700, color: T.textPrimary }}>{f.fund_name}</div>
+                    <div style={{ ...MONO, fontSize: 10, color: T.textMuted }}>{f.fund_code}</div>
+                  </td>
+                  <td style={{ padding: "10px 12px" }}>
+                    <div style={{ ...SANS, fontSize: 12, color: T.textPrimary }}>{f.client_name}</div>
+                    {f.fund_group_name && (
+                      <div style={{ ...MONO, fontSize: 10, color: "#3730a3" }}>🔒 {f.fund_group_name}</div>
+                    )}
+                  </td>
+                  <td style={{ padding: "10px 12px" }}>
+                    <span style={{ ...MONO, fontSize: 10, fontWeight: 700, padding: "2px 7px", borderRadius: 4, background: f.feed_type === "TRIAL_BALANCE" ? "#eff6ff" : "#ecfdf5", color: f.feed_type === "TRIAL_BALANCE" ? "#1d4ed8" : "#047857" }}>
+                      {f.feed_type}
+                    </span>
+                  </td>
+                  <td style={{ padding: "10px 12px", ...MONO, fontSize: 11.5, color: T.textPrimary }}>{f.filename}</td>
+                  <td style={{ padding: "10px 12px", ...SANS, fontSize: 11.5, color: T.textMuted }}>{f.source_system}</td>
+                  <td style={{ padding: "10px 12px", ...MONO, fontSize: 12, fontWeight: 700, textAlign: "right" }}>{f.row_count}</td>
+                  <td style={{ padding: "10px 12px" }}>
+                    <span style={{ ...MONO, fontSize: 10, fontWeight: 700, padding: "2px 7px", borderRadius: 4, background: T.okBg, color: T.okBase }}>
+                      ✓ {f.status}
+                    </span>
+                  </td>
+                  <td style={{ padding: "10px 12px", whiteSpace: "nowrap" }}>
+                    <div style={{ display: "flex", gap: 6 }}>
+                      <button
+                        onClick={() => onOpenFundWorkspace?.(f.fund_id, "explorer")}
+                        style={{ ...SANS, fontSize: 11, fontWeight: 700, padding: "4px 9px", borderRadius: 5, border: `1px solid ${T.border}`, background: "#fff", color: T.actionBase, cursor: "pointer" }}
+                      >
+                        Data Explorer
+                      </button>
+                      <button
+                        onClick={() => onOpenFundWorkspace?.(f.fund_id, "statements")}
+                        style={{ ...SANS, fontSize: 11, fontWeight: 700, padding: "4px 9px", borderRadius: 5, border: "none", background: T.actionBase, color: "#fff", cursor: "pointer" }}
+                      >
+                        Statements →
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+
+      {showTemplateStudio && (
+        <TemplateConfigScreen isRealMode={true} onClose={() => setShowTemplateStudio(false)} />
+      )}
+    </div>
+  );
+}
+
+function PrototypeIngestionStatusWidget({feeds, setFeeds, onGoToDashboard, onOpenMapping, onGoToExceptions, currentUser, setView}: any) {
   const [retrying,setRetrying] = useState(null);
   const [showUpload,setShowUpload] = useState(false);
   const [previewFeed,setPreviewFeed] = useState(null);
@@ -15,9 +199,9 @@ export function IngestionStatusWidget({feeds, setFeeds, onGoToDashboard, onOpenM
   const [statusFilter, setStatusFilter] = useState("All");
   const [sortBy, setSortBy] = useState("received");
 
-  const success=feeds.filter(f=>f.status==="success").length;
-  const failed=feeds.filter(f=>f.status==="failed").length;
-  const pending=feeds.filter(f=>f.status==="pending" || f.status==="needs_mapping").length;
+  const success=feeds.filter((f: any)=>f.status==="success").length;
+  const failed=feeds.filter((f: any)=>f.status==="failed").length;
+  const pending=feeds.filter((f: any)=>f.status==="pending" || f.status==="needs_mapping").length;
   
   const STATUS_CFG={
     success:{color:T.okBase,icon:"✓",label:"Success"},

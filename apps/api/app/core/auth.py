@@ -50,6 +50,16 @@ class AuthenticatedPrincipal:
     email: str
     full_name: str
     role: UserRole
+    allowed_fund_group_ids: tuple[UUID, ...] = ()
+
+    @property
+    def is_group_scoped(self) -> bool:
+        return len(self.allowed_fund_group_ids) > 0
+
+    def can_access_fund_group(self, fund_group_id: UUID | None) -> bool:
+        if not self.is_group_scoped:
+            return True
+        return fund_group_id is not None and fund_group_id in self.allowed_fund_group_ids
 
 
 class AuthProvider(Protocol):
@@ -83,9 +93,11 @@ class LocalAuthProvider:
         # Narrow pre-auth bypass strictly to look up the user by email before tenant is known.
         await enable_system_rls_bypass(session)
         result = await session.execute(
-            select(User).where(User.email == email.lower().strip(), User.is_active.is_(True))
+            select(User)
+            .where(User.email == email.lower().strip(), User.is_active.is_(True))
+            .order_by(User.created_at.asc())
         )
-        user = result.scalar_one_or_none()
+        user = result.scalars().first()
         if user is None or not verify_password(password, user.password_hash):
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
@@ -101,12 +113,16 @@ class LocalAuthProvider:
 
         # Immediately bind transaction RLS to the authenticated user's tenant.
         await set_tenant_rls_context(session, user.tenant_id)
+        allowed_groups = tuple(
+            UUID(str(gid)) for gid in (user.allowed_fund_group_ids_json or []) if gid
+        )
         return AuthenticatedPrincipal(
             user_id=user.id,
             tenant_id=user.tenant_id,
             email=user.email,
             full_name=user.full_name,
             role=UserRole(user.role),
+            allowed_fund_group_ids=allowed_groups,
         )
 
     def issue_access_token(self, principal: AuthenticatedPrincipal) -> str:
@@ -117,6 +133,7 @@ class LocalAuthProvider:
             "email": principal.email,
             "name": principal.full_name,
             "role": principal.role.value,
+            "fgids": [str(gid) for gid in principal.allowed_fund_group_ids],
             "iat": int(now.timestamp()),
             "exp": int((now + timedelta(minutes=self._expire_minutes)).timestamp()),
         }
@@ -125,12 +142,15 @@ class LocalAuthProvider:
     def verify_access_token(self, token: str) -> AuthenticatedPrincipal:
         try:
             payload = jwt.decode(token, self._secret, algorithms=[self._algorithm])
+            raw_fgids = payload.get("fgids") or []
+            allowed_groups = tuple(UUID(str(gid)) for gid in raw_fgids if gid)
             return AuthenticatedPrincipal(
                 user_id=UUID(payload["sub"]),
                 tenant_id=UUID(payload["tid"]),
                 email=str(payload["email"]),
                 full_name=str(payload["name"]),
                 role=UserRole(payload["role"]),
+                allowed_fund_group_ids=allowed_groups,
             )
         except Exception as exc:
             raise HTTPException(

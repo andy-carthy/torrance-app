@@ -51,7 +51,7 @@ export function GlobalHeader({view, fund, currentUser, onToggleRole, onLogout, o
           {view==="fund" && fund && <span style={{color:"#fff",fontWeight:600}}>{fund.name}</span> }
         </div>
         <span style={{...SANS,fontSize:10.5,fontWeight:600,color:"#e2e8f0",background:"rgba(255,255,255,0.1)",padding:"3px 8px",borderRadius:4, border:"1px solid rgba(255,255,255,0.22)", letterSpacing:"0.02em",whiteSpace:"nowrap",flexShrink:0}}>
-          Fever House · Slice 1
+          Fever House · Slice 2 STP
         </span>
       </div>
 

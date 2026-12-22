@@ -71,6 +71,8 @@ class FundResponse(BaseModel):
     publishing_mode: PublishingMode
     base_currency: str
     net_assets: ExactDecimal
+    fund_group_id: UUID | None = None
+    template_override_id: UUID | None = None
     created_at: datetime
     updated_at: datetime
     # Enriched onboarding, period & Sidewinder publishing metadata
@@ -243,11 +245,10 @@ async def list_funds(
     principal: AuthenticatedPrincipal = Depends(get_current_principal),
     session: AsyncSession = Depends(get_db_session),
 ) -> list[FundResponse]:
-    rows = list(
-        (
-            await session.execute(select(Fund).order_by(Fund.client_name, Fund.fund_code))
-        ).scalars().all()
-    )
+    query = select(Fund).order_by(Fund.client_name, Fund.fund_code)
+    if principal.is_group_scoped:
+        query = query.where(Fund.fund_group_id.in_(principal.allowed_fund_group_ids))
+    rows = list((await session.execute(query)).scalars().all())
     return await _enrich_funds(session, rows)
 
 
@@ -312,6 +313,11 @@ async def get_fund(
     fund = (await session.execute(select(Fund).where(Fund.id == fund_id))).scalar_one_or_none()
     if fund is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Fund not found")
+    if not principal.can_access_fund_group(fund.fund_group_id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied: fund belongs to a segregated client / fund group",
+        )
     return (await _enrich_funds(session, [fund]))[0]
 
 
@@ -329,6 +335,11 @@ async def get_fund_workspace(
     fund = (await session.execute(select(Fund).where(Fund.id == fund_id))).scalar_one_or_none()
     if fund is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Fund not found")
+    if not principal.can_access_fund_group(fund.fund_group_id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied: fund belongs to a segregated client / fund group",
+        )
 
     enriched_fund = (await _enrich_funds(session, [fund]))[0]
 

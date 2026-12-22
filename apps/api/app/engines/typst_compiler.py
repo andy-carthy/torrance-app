@@ -148,11 +148,11 @@ def build_typst_source(
     # Key Monikers / Highlights Strip (prioritize TSR class metrics for TSR documents)
     if monikers:
         if is_tsr:
-            priority_keys = ["COST_PER_10K", "EXPENSE_RATIO", "NET_ASSETS", "HOLDINGS_COUNT", "TURNOVER_RATE", "TICKER"]
+            priority_keys = ["COST_PER_10K", "EXPENSE_RATIO", "NET_EXPENSE_RATIO", "NET_ASSETS", "HOLDINGS_COUNT", "TURNOVER_RATE", "TICKER"]
             ordered = [(k, monikers[k]) for k in priority_keys if k in monikers][:4]
             items = ordered or list(monikers.items())[:4]
         else:
-            priority_keys = ["NET_ASSETS", "TOTAL_ASSETS", "NET_INVESTMENT_INCOME", "ADVISORY_FEE_RATE", "PERIOD_END"]
+            priority_keys = ["NET_ASSETS", "TOTAL_INVESTMENTS", "NET_INVESTMENT_INCOME", "NET_EXPENSE_RATIO", "TOTAL_ASSETS", "ADVISORY_FEE_RATE", "PERIOD_END"]
             ordered = [(k, monikers[k]) for k in priority_keys if k in monikers][:4]
             items = ordered or list(monikers.items())[:4]
         cols_spec = ", ".join("1fr" for _ in items)
@@ -167,6 +167,8 @@ def build_typst_source(
             )
         lines_out.append(")")
         lines_out.append("#v(12pt)")
+
+    red_negatives = str(style_tokens.get("negative_format") or "") == "RED_PARENTHESES"
 
     # Financial Statements / Prospectus / TSR Tables
     for s_idx, stmt in enumerate(statements):
@@ -234,14 +236,21 @@ def build_typst_source(
             )
             weight_expr = 'weight: "bold"' if (is_total or is_subtotal) else 'weight: "regular"'
             color_expr = f', fill: rgb("{primary_color}")' if is_total else ""
-            indent_prefix = "#h(8pt)" if (line.get("indent_level", 0) > 0 and not is_total and not is_subtotal) else ""
+            lvl = int(line.get("indent_level") or 0)
+            indent_prefix = f"#h({min(lvl, 4) * 8}pt)" if (lvl > 0 and not is_total and not is_subtotal) else ""
 
             row_cells = [
                 f"table.cell({fill_expr}{stroke_expr})[{indent_prefix}#text(size: {tbl_font_pt}pt, {weight_expr}{color_expr})[{escape_typst(label)}]]"
             ]
             for val in vals:
+                val_str = str(val)
+                val_color = (
+                    ', fill: rgb("#b91c1c")'
+                    if (red_negatives and val_str.startswith("(") and val_str.endswith(")"))
+                    else color_expr
+                )
                 row_cells.append(
-                    f"table.cell({fill_expr}{stroke_expr})[#text(size: {tbl_font_pt}pt, {weight_expr}{color_expr})[{escape_typst(str(val))}]]"
+                    f"table.cell({fill_expr}{stroke_expr})[#text(size: {tbl_font_pt}pt, {weight_expr}{val_color})[{escape_typst(val_str)}]]"
                 )
             lines_out.append("  " + ", ".join(row_cells) + ",")
 

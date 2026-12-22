@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { T, MONO, SANS } from '../../theme/tokens';
 import { AIDecisionLogTab } from '../ai/AIDecisionLogTab';
 import { ExceptionsTab } from '../exceptions/ExceptionsTab';
@@ -11,6 +11,12 @@ import { DataExplorerTab } from '../fundTabs/DataExplorerTab';
 import { LpaVerificationTab } from '../fundTabs/LpaVerificationTab';
 import { WorkpapersTab } from '../fundTabs/WorkpapersTab';
 import { Slice2PendingState } from '../fundTabs/Slice2PendingState';
+import {
+  RealDataExplorerView,
+  RealWorkpapersView,
+  RealCrossChecksView,
+  RealStpSettingsDrawer,
+} from '../fundTabs/RealStpTabs';
 import { SidewinderWorkspace } from './SidewinderWorkspace';
 import { ApprovalWaterfallBar } from '../layout/ApprovalWaterfallBar';
 import { FundSelectorCombobox } from '../layout/FundSelectorCombobox';
@@ -18,6 +24,7 @@ import { SlaPill } from '../primitives/Pills';
 import { PdfModal } from '../modals/PdfModal';
 import { WORKPAPER_TEMPLATES } from '../../data/workpapers';
 import { apiClient, getStoredAccessToken } from '../../lib/api';
+import { stpApi, type StpPipelineResponse } from '../../lib/stpApi';
 import type { ApiFundWorkspaceResponse } from '../../lib/fundMapper';
 
 const PROTOTYPE_PERIODS = [
@@ -32,10 +39,7 @@ const PROTOTYPE_PERIODS = [
 const SLICE2_TABS = new Set([
   "exceptions",
   "ai_log",
-  "explorer",
   "journals",
-  "workpapers",
-  "cross_checks",
   "lpa_terms",
 ]);
 
@@ -66,12 +70,14 @@ export function FundView({
   onOpenOnboarding,
   onRequireRelogin,
 }: any) {
+  const queryClient = useQueryClient();
   const isReal = Boolean(fund?.isRealBackend && fund?.dbId);
   const [tab, setTab] = useState<string>(initialTab || (isReal ? "statements" : "exceptions"));
   const [publishDocId, setPublishDocId] = useState<string | null>(
     initialDocumentId || fund?.primaryDocumentId || null
   );
   const [showFundPdf, setShowFundPdf] = useState(false);
+  const [showStpSettings, setShowStpSettings] = useState(false);
   const [downloadingPdf, setDownloadingPdf] = useState(false);
   const [sharedTemplates, setSharedTemplates] = useState(WORKPAPER_TEMPLATES);
 
@@ -100,6 +106,24 @@ export function FundView({
       return data as ApiFundWorkspaceResponse;
     },
   });
+
+  const {
+    data: stpPipeline,
+    isLoading: stpLoading,
+  } = useQuery<StpPipelineResponse>({
+    queryKey: ["stp-pipeline", fund?.dbId],
+    enabled: isReal,
+    queryFn: () => stpApi.getFundPipeline(fund.dbId),
+  });
+
+  const handleStpMutated = () => {
+    queryClient.invalidateQueries({ queryKey: ["fund-workspace", fund?.dbId] });
+    queryClient.invalidateQueries({ queryKey: ["stp-pipeline", fund?.dbId] });
+    queryClient.invalidateQueries({ queryKey: ["sidewinder-documents"] });
+    queryClient.invalidateQueries({ queryKey: ["sidewinder-workspace"] });
+    queryClient.invalidateQueries({ queryKey: ["sidewinder-pages"] });
+    queryClient.invalidateQueries({ queryKey: ["funds"] });
+  };
 
   const availablePeriods = isReal
     ? (realWorkspace?.periods?.length
@@ -177,8 +201,32 @@ export function FundView({
     ? realWorkspace?.primary_document?.notes?.length ?? fund?.noteCount ?? 0
     : null;
 
+  const tbCount = isReal ? stpPipeline?.trial_balance?.length ?? null : null;
+  const wpCount = isReal ? stpPipeline?.workpapers?.length ?? null : null;
+  const ccPassed = isReal
+    ? stpPipeline?.cross_checks?.filter((c) => c.status === "PASS").length ?? null
+    : null;
+  const ccTotal = isReal ? stpPipeline?.cross_checks?.length ?? null : null;
+
   const TABS = isReal
     ? [
+        {
+          key: "explorer",
+          label: tbCount ? `Data Explorer (${tbCount} GL)` : "Data Explorer",
+          slice2: false,
+        },
+        {
+          key: "workpapers",
+          label: wpCount ? `Workpapers (${wpCount})` : "Workpapers",
+          slice2: false,
+        },
+        {
+          key: "cross_checks",
+          label:
+            ccTotal && ccTotal > 0 ? `Cross Checks (${ccPassed}/${ccTotal})` : "Cross Checks",
+          slice2: false,
+          dividerAfter: true,
+        },
         {
           key: "statements",
           label: stmtCount !== null ? `Financial Statements (${stmtCount})` : "Financial Statements",
@@ -198,10 +246,7 @@ export function FundView({
         },
         { key: "exceptions", label: "Exceptions", slice2: true },
         { key: "ai_log", label: "AI Decision Log", slice2: true },
-        { key: "explorer", label: "Data Explorer", slice2: true },
         { key: "journals", label: "Journal Entries", slice2: true },
-        { key: "workpapers", label: "Workpapers", slice2: true },
-        { key: "cross_checks", label: "Cross Checks", slice2: true },
         { key: "lpa_terms", label: "Key Economic Terms", slice2: true },
       ]
     : [
@@ -285,7 +330,7 @@ export function FundView({
           </div>
 
           {isReal ? (
-            <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0, flexWrap: "wrap" }}>
               <span
                 style={{
                   ...MONO,
@@ -315,6 +360,26 @@ export function FundView({
                 >
                   {[fund.secForm, fund.registrationForm].filter(Boolean).join(" · ")}
                 </span>
+              )}
+              {stpPipeline && (
+                <button
+                  onClick={() => setShowStpSettings(true)}
+                  title="Edit multi-tier template, unit scale, rounding, SOI grouping & brand colors"
+                  style={{
+                    ...SANS,
+                    fontSize: 11,
+                    fontWeight: 700,
+                    padding: "4px 10px",
+                    borderRadius: 5,
+                    background: "rgba(99, 102, 241, 0.25)",
+                    color: "#e0e7ff",
+                    border: "1px solid rgba(165, 180, 252, 0.45)",
+                    cursor: "pointer",
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  ⚙ Template &amp; STP ({stpPipeline.formatting.unit_scale})
+                </button>
               )}
             </div>
           ) : (
@@ -480,9 +545,19 @@ export function FundView({
               />
             )}
             {tab === "ai_log" && <AIDecisionLogTab />}
-            {tab === "explorer" && (
-              <DataExplorerTab masterFeeds={masterFeeds} onUpdateFeedRecord={onUpdateFeedRecord} />
-            )}
+            {tab === "explorer" &&
+              (isReal ? (
+                <RealDataExplorerView
+                  fundId={fund.dbId}
+                  pipeline={stpPipeline ?? null}
+                  loading={stpLoading}
+                  onPipelineMutated={handleStpMutated}
+                  onOpenSettings={() => setShowStpSettings(true)}
+                  onJumpToTab={(t) => setTab(t)}
+                />
+              ) : (
+                <DataExplorerTab masterFeeds={masterFeeds} onUpdateFeedRecord={onUpdateFeedRecord} />
+              ))}
             {tab === "journals" && (
               <JournalEntriesTab
                 fund={fund}
@@ -492,15 +567,34 @@ export function FundView({
                 onPostJE={() => {}}
               />
             )}
-            {tab === "workpapers" && (
-              <WorkpapersTab
-                fund={fund}
-                masterFeeds={masterFeeds}
-                sharedTemplates={sharedTemplates}
-                onTemplatesChange={setSharedTemplates}
-              />
-            )}
-            {tab === "cross_checks" && <CrossChecksTab currentUser={currentUser} />}
+            {tab === "workpapers" &&
+              (isReal ? (
+                <RealWorkpapersView
+                  fundId={fund.dbId}
+                  pipeline={stpPipeline ?? null}
+                  loading={stpLoading}
+                  onPipelineMutated={handleStpMutated}
+                  onJumpToTab={(t) => setTab(t)}
+                />
+              ) : (
+                <WorkpapersTab
+                  fund={fund}
+                  masterFeeds={masterFeeds}
+                  sharedTemplates={sharedTemplates}
+                  onTemplatesChange={setSharedTemplates}
+                />
+              ))}
+            {tab === "cross_checks" &&
+              (isReal ? (
+                <RealCrossChecksView
+                  fundId={fund.dbId}
+                  pipeline={stpPipeline ?? null}
+                  loading={stpLoading}
+                  onPipelineMutated={handleStpMutated}
+                />
+              ) : (
+                <CrossChecksTab currentUser={currentUser} />
+              ))}
             {tab === "lpa_terms" && <LpaVerificationTab />}
             {tab === "statements" && (
               <FinancialStatementsTab
@@ -509,8 +603,10 @@ export function FundView({
                 exceptions={exceptions}
                 realPrimaryDocument={primaryDoc}
                 realLoading={workspaceLoading}
-                onOpenPublishing={isReal ? () => setTab("publishing") : () => setTab("publishing")}
+                onOpenPublishing={() => setTab("publishing")}
                 onDownloadPdf={isReal ? handleDownloadRealPdf : undefined}
+                onOpenSettings={isReal && stpPipeline ? () => setShowStpSettings(true) : undefined}
+                templateName={stpPipeline?.effective_template_name}
               />
             )}
             {tab === "footnotes" && (
@@ -538,7 +634,7 @@ export function FundView({
                       Sidewinder Live Publishing Requires API Sign-In
                     </div>
                     <div style={{ ...SANS, fontSize: 12.5, color: T.textMuted, marginBottom: 18 }}>
-                      You are viewing Offline Prototype mock data. Sign in to the Torrance API to compile live Typst pages, edit Notes & Style Libraries, and export print-ready PDFs in Sidewinder.
+                      You are viewing Offline Prototype mock data. Sign in to the Torrance API to compile live Typst pages, edit Notes &amp; Style Libraries, and export print-ready PDFs in Sidewinder.
                     </div>
                     <div style={{ display: "flex", gap: 10, justifyContent: "center" }}>
                       <button
@@ -562,6 +658,21 @@ export function FundView({
           </>
         )}
       </div>
+
+      {isReal && showStpSettings && stpPipeline && (
+        <RealStpSettingsDrawer
+          fundId={fund.dbId}
+          pipeline={stpPipeline}
+          onClose={() => setShowStpSettings(false)}
+          onApplied={(summary) => {
+            if (summary.primary_document_id) {
+              setPublishDocId(summary.primary_document_id);
+            }
+            handleStpMutated();
+          }}
+          onJumpToTab={(t) => setTab(t)}
+        />
+      )}
 
       {!isReal && showFundPdf && (
         <PdfModal

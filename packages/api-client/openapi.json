@@ -298,6 +298,35 @@
         "title": "Body_importSecFilingHtml",
         "type": "object"
       },
+      "Body_ingestFundRawFeed": {
+        "properties": {
+          "auto_recompute": {
+            "default": true,
+            "title": "Auto Recompute",
+            "type": "boolean"
+          },
+          "feed_type": {
+            "$ref": "#/components/schemas/FeedType",
+            "default": "TRIAL_BALANCE"
+          },
+          "file": {
+            "contentMediaType": "application/octet-stream",
+            "format": "binary",
+            "title": "File",
+            "type": "string"
+          },
+          "source_system": {
+            "default": "Manual Upload",
+            "title": "Source System",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "title": "Body_ingestFundRawFeed",
+        "type": "object"
+      },
       "Body_inspectBulkDocuments": {
         "properties": {
           "default_client_name": {
@@ -700,6 +729,82 @@
           "file_id"
         ],
         "title": "ConfirmedFileSliceRequest",
+        "type": "object"
+      },
+      "CrossCheckOut": {
+        "properties": {
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "computed_at": {
+            "format": "date-time",
+            "title": "Computed At",
+            "type": "string"
+          },
+          "details": {
+            "additionalProperties": true,
+            "title": "Details",
+            "type": "object"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "lhs_label": {
+            "title": "Lhs Label",
+            "type": "string"
+          },
+          "lhs_value": {
+            "title": "Lhs Value",
+            "type": "string"
+          },
+          "rhs_label": {
+            "title": "Rhs Label",
+            "type": "string"
+          },
+          "rhs_value": {
+            "title": "Rhs Value",
+            "type": "string"
+          },
+          "rule_code": {
+            "title": "Rule Code",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "tolerance": {
+            "title": "Tolerance",
+            "type": "string"
+          },
+          "variance": {
+            "title": "Variance",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "rule_code",
+          "title",
+          "category",
+          "lhs_label",
+          "lhs_value",
+          "rhs_label",
+          "rhs_value",
+          "variance",
+          "tolerance",
+          "status",
+          "details",
+          "computed_at"
+        ],
+        "title": "CrossCheckOut",
         "type": "object"
       },
       "DetectedBulkFundItem": {
@@ -1197,6 +1302,14 @@
         "title": "DocumentWorkspaceResponse",
         "type": "object"
       },
+      "FeedType": {
+        "enum": [
+          "TRIAL_BALANCE",
+          "HOLDINGS"
+        ],
+        "title": "FeedType",
+        "type": "string"
+      },
       "FundCreateRequest": {
         "properties": {
           "base_currency": {
@@ -1272,6 +1385,137 @@
         "title": "FundCreateRequest",
         "type": "object"
       },
+      "FundGroupCreateRequest": {
+        "properties": {
+          "accounting_standard": {
+            "default": "US_GAAP_ASC946",
+            "maxLength": 64,
+            "title": "Accounting Standard",
+            "type": "string"
+          },
+          "client_name": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Client Name",
+            "type": "string"
+          },
+          "default_template_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Template Id"
+          },
+          "group_code": {
+            "maxLength": 64,
+            "minLength": 2,
+            "title": "Group Code",
+            "type": "string"
+          },
+          "group_name": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Group Name",
+            "type": "string"
+          },
+          "regime": {
+            "default": "US_1940_ACT",
+            "maxLength": 64,
+            "title": "Regime",
+            "type": "string"
+          }
+        },
+        "required": [
+          "group_code",
+          "client_name",
+          "group_name"
+        ],
+        "title": "FundGroupCreateRequest",
+        "type": "object"
+      },
+      "FundGroupOut": {
+        "properties": {
+          "accounting_standard": {
+            "title": "Accounting Standard",
+            "type": "string"
+          },
+          "client_name": {
+            "title": "Client Name",
+            "type": "string"
+          },
+          "default_template_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Template Id"
+          },
+          "default_template_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Template Name"
+          },
+          "fund_count": {
+            "default": 0,
+            "title": "Fund Count",
+            "type": "integer"
+          },
+          "group_code": {
+            "title": "Group Code",
+            "type": "string"
+          },
+          "group_name": {
+            "title": "Group Name",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "isolation_namespace": {
+            "title": "Isolation Namespace",
+            "type": "string"
+          },
+          "regime": {
+            "title": "Regime",
+            "type": "string"
+          },
+          "total_net_assets": {
+            "default": "0",
+            "title": "Total Net Assets",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "group_code",
+          "client_name",
+          "group_name",
+          "regime",
+          "accounting_standard",
+          "isolation_namespace",
+          "default_template_id"
+        ],
+        "title": "FundGroupOut",
+        "type": "object"
+      },
       "FundLifecycleStatus": {
         "enum": [
           "PENDING",
@@ -1318,6 +1562,18 @@
           "fund_code": {
             "title": "Fund Code",
             "type": "string"
+          },
+          "fund_group_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fund Group Id"
           },
           "fund_type": {
             "title": "Fund Type",
@@ -1456,6 +1712,18 @@
             "title": "Statement Count",
             "type": "integer"
           },
+          "template_override_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Template Override Id"
+          },
           "tenant_id": {
             "format": "uuid",
             "title": "Tenant Id",
@@ -1488,6 +1756,82 @@
           "updated_at"
         ],
         "title": "FundResponse",
+        "type": "object"
+      },
+      "FundSettingsPatchRequest": {
+        "properties": {
+          "formatting_json": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Formatting Json"
+          },
+          "mapping_rules_json": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mapping Rules Json"
+          },
+          "propagate_to_group": {
+            "default": false,
+            "title": "Propagate To Group",
+            "type": "boolean"
+          },
+          "reset_fund_override": {
+            "default": false,
+            "title": "Reset Fund Override",
+            "type": "boolean"
+          },
+          "style_overrides_json": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Style Overrides Json"
+          },
+          "target_scope": {
+            "default": "FUND_OVERRIDE",
+            "description": "'FUND_OVERRIDE' (affects only this fund) or 'CLIENT_GROUP' (updates group template & optionally propagates)",
+            "title": "Target Scope",
+            "type": "string"
+          },
+          "workpaper_rules_json": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workpaper Rules Json"
+          }
+        },
+        "title": "FundSettingsPatchRequest",
         "type": "object"
       },
       "FundShareClassSummary": {
@@ -1615,6 +1959,178 @@
           "storage"
         ],
         "title": "HealthResponse",
+        "type": "object"
+      },
+      "HoldingRowOut": {
+        "properties": {
+          "asset_class": {
+            "title": "Asset Class",
+            "type": "string"
+          },
+          "cost_basis": {
+            "title": "Cost Basis",
+            "type": "string"
+          },
+          "country": {
+            "title": "Country",
+            "type": "string"
+          },
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "fair_value_level": {
+            "title": "Fair Value Level",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "market_value": {
+            "title": "Market Value",
+            "type": "string"
+          },
+          "quantity": {
+            "title": "Quantity",
+            "type": "string"
+          },
+          "sector": {
+            "title": "Sector",
+            "type": "string"
+          },
+          "security_id": {
+            "title": "Security Id",
+            "type": "string"
+          },
+          "security_name": {
+            "title": "Security Name",
+            "type": "string"
+          },
+          "ticker": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ticker"
+          }
+        },
+        "required": [
+          "id",
+          "security_id",
+          "ticker",
+          "security_name",
+          "asset_class",
+          "sector",
+          "country",
+          "currency",
+          "fair_value_level",
+          "quantity",
+          "cost_basis",
+          "market_value"
+        ],
+        "title": "HoldingRowOut",
+        "type": "object"
+      },
+      "IngestionFeedOut": {
+        "properties": {
+          "checksum_sha256": {
+            "title": "Checksum Sha256",
+            "type": "string"
+          },
+          "client_name": {
+            "title": "Client Name",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "feed_type": {
+            "title": "Feed Type",
+            "type": "string"
+          },
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          },
+          "fund_code": {
+            "title": "Fund Code",
+            "type": "string"
+          },
+          "fund_group_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fund Group Id"
+          },
+          "fund_group_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fund Group Name"
+          },
+          "fund_id": {
+            "format": "uuid",
+            "title": "Fund Id",
+            "type": "string"
+          },
+          "fund_name": {
+            "title": "Fund Name",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "row_count": {
+            "title": "Row Count",
+            "type": "integer"
+          },
+          "source_system": {
+            "title": "Source System",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "fund_id",
+          "fund_code",
+          "fund_name",
+          "client_name",
+          "fund_group_id",
+          "fund_group_name",
+          "feed_type",
+          "source_system",
+          "filename",
+          "row_count",
+          "status",
+          "checksum_sha256",
+          "created_at"
+        ],
+        "title": "IngestionFeedOut",
         "type": "object"
       },
       "LoginRequest": {
@@ -1918,6 +2434,211 @@
         "title": "PeriodStatus",
         "type": "string"
       },
+      "PipelineResponse": {
+        "properties": {
+          "available_templates": {
+            "items": {
+              "$ref": "#/components/schemas/ReportTemplateOut"
+            },
+            "title": "Available Templates",
+            "type": "array"
+          },
+          "batches": {
+            "items": {
+              "$ref": "#/components/schemas/IngestionFeedOut"
+            },
+            "title": "Batches",
+            "type": "array"
+          },
+          "client_name": {
+            "title": "Client Name",
+            "type": "string"
+          },
+          "cross_checks": {
+            "items": {
+              "$ref": "#/components/schemas/CrossCheckOut"
+            },
+            "title": "Cross Checks",
+            "type": "array"
+          },
+          "effective_template_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Template Id"
+          },
+          "effective_template_name": {
+            "title": "Effective Template Name",
+            "type": "string"
+          },
+          "effective_template_version": {
+            "title": "Effective Template Version",
+            "type": "integer"
+          },
+          "formatting": {
+            "additionalProperties": true,
+            "title": "Formatting",
+            "type": "object"
+          },
+          "fund_code": {
+            "title": "Fund Code",
+            "type": "string"
+          },
+          "fund_group": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FundGroupOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "fund_id": {
+            "format": "uuid",
+            "title": "Fund Id",
+            "type": "string"
+          },
+          "fund_name": {
+            "title": "Fund Name",
+            "type": "string"
+          },
+          "has_raw_data": {
+            "title": "Has Raw Data",
+            "type": "boolean"
+          },
+          "holdings": {
+            "items": {
+              "$ref": "#/components/schemas/HoldingRowOut"
+            },
+            "title": "Holdings",
+            "type": "array"
+          },
+          "inheritance_map": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Inheritance Map",
+            "type": "object"
+          },
+          "mapping_rules": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Mapping Rules",
+            "type": "array"
+          },
+          "monikers": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Monikers",
+            "type": "object"
+          },
+          "period_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Period Label"
+          },
+          "primary_document_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary Document Id"
+          },
+          "statements": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Statements",
+            "type": "array"
+          },
+          "style_overrides": {
+            "additionalProperties": true,
+            "title": "Style Overrides",
+            "type": "object"
+          },
+          "template_chain": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Template Chain",
+            "type": "array"
+          },
+          "trial_balance": {
+            "items": {
+              "$ref": "#/components/schemas/TrialBalanceRowOut"
+            },
+            "title": "Trial Balance",
+            "type": "array"
+          },
+          "workpaper_rules": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Workpaper Rules",
+            "type": "array"
+          },
+          "workpapers": {
+            "items": {
+              "$ref": "#/components/schemas/WorkpaperOut"
+            },
+            "title": "Workpapers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "fund_id",
+          "fund_code",
+          "fund_name",
+          "client_name",
+          "fund_group",
+          "period_label",
+          "primary_document_id",
+          "effective_template_id",
+          "effective_template_name",
+          "effective_template_version",
+          "template_chain",
+          "formatting",
+          "mapping_rules",
+          "workpaper_rules",
+          "style_overrides",
+          "inheritance_map",
+          "available_templates",
+          "batches",
+          "trial_balance",
+          "holdings",
+          "workpapers",
+          "cross_checks",
+          "statements",
+          "monikers",
+          "has_raw_data"
+        ],
+        "title": "PipelineResponse",
+        "type": "object"
+      },
       "PrincipalResponse": {
         "properties": {
           "email": {
@@ -1950,6 +2671,49 @@
           "role"
         ],
         "title": "PrincipalResponse",
+        "type": "object"
+      },
+      "PropagateBatchResponse": {
+        "properties": {
+          "elapsed_ms": {
+            "title": "Elapsed Ms",
+            "type": "integer"
+          },
+          "fund_group_id": {
+            "format": "uuid",
+            "title": "Fund Group Id",
+            "type": "string"
+          },
+          "funds_processed": {
+            "title": "Funds Processed",
+            "type": "integer"
+          },
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/StpRunFundSummaryOut"
+            },
+            "title": "Results",
+            "type": "array"
+          },
+          "template_id": {
+            "format": "uuid",
+            "title": "Template Id",
+            "type": "string"
+          },
+          "template_name": {
+            "title": "Template Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "template_id",
+          "template_name",
+          "fund_group_id",
+          "funds_processed",
+          "elapsed_ms",
+          "results"
+        ],
+        "title": "PropagateBatchResponse",
         "type": "object"
       },
       "PublishingMode": {
@@ -1986,6 +2750,340 @@
           "pages"
         ],
         "title": "RenderedPagesResponse",
+        "type": "object"
+      },
+      "ReportTemplateCreateRequest": {
+        "properties": {
+          "code": {
+            "maxLength": 80,
+            "minLength": 2,
+            "title": "Code",
+            "type": "string"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "formatting_json": {
+            "additionalProperties": true,
+            "title": "Formatting Json",
+            "type": "object"
+          },
+          "fund_group_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fund Group Id"
+          },
+          "fund_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fund Id"
+          },
+          "mapping_rules_json": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Mapping Rules Json",
+            "type": "array"
+          },
+          "name": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "parent_template_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Template Id"
+          },
+          "regime": {
+            "default": "US_1940_ACT",
+            "maxLength": 64,
+            "title": "Regime",
+            "type": "string"
+          },
+          "scope_level": {
+            "$ref": "#/components/schemas/TemplateScopeLevel",
+            "default": "CLIENT_GROUP"
+          },
+          "style_overrides_json": {
+            "additionalProperties": true,
+            "title": "Style Overrides Json",
+            "type": "object"
+          },
+          "workpaper_rules_json": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Workpaper Rules Json",
+            "type": "array"
+          }
+        },
+        "required": [
+          "code",
+          "name"
+        ],
+        "title": "ReportTemplateCreateRequest",
+        "type": "object"
+      },
+      "ReportTemplateOut": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "formatting_json": {
+            "additionalProperties": true,
+            "title": "Formatting Json",
+            "type": "object"
+          },
+          "fund_group_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fund Group Id"
+          },
+          "fund_group_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fund Group Name"
+          },
+          "fund_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fund Id"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "is_active": {
+            "title": "Is Active",
+            "type": "boolean"
+          },
+          "mapping_rules_json": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Mapping Rules Json",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "parent_template_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Template Id"
+          },
+          "regime": {
+            "title": "Regime",
+            "type": "string"
+          },
+          "scope_level": {
+            "title": "Scope Level",
+            "type": "string"
+          },
+          "style_overrides_json": {
+            "additionalProperties": true,
+            "title": "Style Overrides Json",
+            "type": "object"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          },
+          "workpaper_rules_json": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Workpaper Rules Json",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "code",
+          "name",
+          "description",
+          "scope_level",
+          "regime",
+          "parent_template_id",
+          "fund_group_id",
+          "fund_id",
+          "version",
+          "is_active",
+          "formatting_json",
+          "mapping_rules_json",
+          "workpaper_rules_json",
+          "style_overrides_json",
+          "updated_at"
+        ],
+        "title": "ReportTemplateOut",
+        "type": "object"
+      },
+      "ReportTemplatePatchRequest": {
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "formatting_json": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Formatting Json"
+          },
+          "mapping_rules_json": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mapping Rules Json"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "propagate_to_group": {
+            "default": false,
+            "title": "Propagate To Group",
+            "type": "boolean"
+          },
+          "style_overrides_json": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Style Overrides Json"
+          },
+          "workpaper_rules_json": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workpaper Rules Json"
+          }
+        },
+        "title": "ReportTemplatePatchRequest",
         "type": "object"
       },
       "ReportingPeriodCreateRequest": {
@@ -2562,6 +3660,96 @@
         "title": "StatementResponse",
         "type": "object"
       },
+      "StpRunFundSummaryOut": {
+        "properties": {
+          "cross_checks_passed": {
+            "title": "Cross Checks Passed",
+            "type": "integer"
+          },
+          "cross_checks_total": {
+            "title": "Cross Checks Total",
+            "type": "integer"
+          },
+          "fund_code": {
+            "title": "Fund Code",
+            "type": "string"
+          },
+          "fund_id": {
+            "format": "uuid",
+            "title": "Fund Id",
+            "type": "string"
+          },
+          "fund_name": {
+            "title": "Fund Name",
+            "type": "string"
+          },
+          "net_assets": {
+            "title": "Net Assets",
+            "type": "string"
+          },
+          "primary_document_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary Document Id"
+          },
+          "statements_generated": {
+            "title": "Statements Generated",
+            "type": "integer"
+          },
+          "template_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Template Id"
+          },
+          "template_name": {
+            "title": "Template Name",
+            "type": "string"
+          },
+          "template_version": {
+            "title": "Template Version",
+            "type": "integer"
+          },
+          "unmapped_accounts": {
+            "title": "Unmapped Accounts",
+            "type": "integer"
+          },
+          "workpapers_computed": {
+            "title": "Workpapers Computed",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "fund_id",
+          "fund_code",
+          "fund_name",
+          "template_id",
+          "template_name",
+          "template_version",
+          "statements_generated",
+          "workpapers_computed",
+          "cross_checks_passed",
+          "cross_checks_total",
+          "unmapped_accounts",
+          "net_assets",
+          "primary_document_id"
+        ],
+        "title": "StpRunFundSummaryOut",
+        "type": "object"
+      },
       "StyleLibraryResponse": {
         "properties": {
           "id": {
@@ -2621,6 +3809,141 @@
           "tokens_json"
         ],
         "title": "StyleLibraryUpdateRequest",
+        "type": "object"
+      },
+      "TemplateScopeLevel": {
+        "enum": [
+          "SYSTEM",
+          "CLIENT_GROUP",
+          "FUND_OVERRIDE"
+        ],
+        "title": "TemplateScopeLevel",
+        "type": "string"
+      },
+      "TrialBalanceRowOut": {
+        "properties": {
+          "account_category": {
+            "title": "Account Category",
+            "type": "string"
+          },
+          "account_code": {
+            "title": "Account Code",
+            "type": "string"
+          },
+          "account_name": {
+            "title": "Account Name",
+            "type": "string"
+          },
+          "credit": {
+            "title": "Credit",
+            "type": "string"
+          },
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "debit": {
+            "title": "Debit",
+            "type": "string"
+          },
+          "ending_balance": {
+            "title": "Ending Balance",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "is_mapped": {
+            "title": "Is Mapped",
+            "type": "boolean"
+          },
+          "mapped_line_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mapped Line Label"
+          },
+          "mapped_rule_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mapped Rule Id"
+          },
+          "mapped_section": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mapped Section"
+          },
+          "mapped_statement": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mapped Statement"
+          },
+          "prior_balance": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prior Balance"
+          },
+          "sign_convention": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sign Convention"
+          }
+        },
+        "required": [
+          "id",
+          "account_code",
+          "account_name",
+          "account_category",
+          "currency",
+          "debit",
+          "credit",
+          "ending_balance",
+          "prior_balance",
+          "mapped_rule_id",
+          "mapped_statement",
+          "mapped_section",
+          "mapped_line_label",
+          "sign_convention",
+          "is_mapped"
+        ],
+        "title": "TrialBalanceRowOut",
         "type": "object"
       },
       "TsrDocumentRef": {
@@ -2707,6 +4030,106 @@
           "type"
         ],
         "title": "ValidationError",
+        "type": "object"
+      },
+      "WorkpaperOut": {
+        "properties": {
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "computed_at": {
+            "format": "date-time",
+            "title": "Computed At",
+            "type": "string"
+          },
+          "computed_value": {
+            "title": "Computed Value",
+            "type": "string"
+          },
+          "effective_value": {
+            "title": "Effective Value",
+            "type": "string"
+          },
+          "formatted_value": {
+            "title": "Formatted Value",
+            "type": "string"
+          },
+          "formula": {
+            "title": "Formula",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "is_overridden": {
+            "title": "Is Overridden",
+            "type": "boolean"
+          },
+          "lineage": {
+            "additionalProperties": true,
+            "title": "Lineage",
+            "type": "object"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "override_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Override Reason"
+          },
+          "override_value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Override Value"
+          },
+          "unit": {
+            "title": "Unit",
+            "type": "string"
+          },
+          "var_key": {
+            "title": "Var Key",
+            "type": "string"
+          },
+          "workpaper_key": {
+            "title": "Workpaper Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "workpaper_key",
+          "var_key",
+          "name",
+          "category",
+          "formula",
+          "computed_value",
+          "override_value",
+          "effective_value",
+          "formatted_value",
+          "unit",
+          "is_overridden",
+          "override_reason",
+          "lineage",
+          "computed_at"
+        ],
+        "title": "WorkpaperOut",
         "type": "object"
       }
     },
@@ -4186,6 +5609,626 @@
         "summary": "Update Style Library",
         "tags": [
           "sidewinder"
+        ]
+      }
+    },
+    "/api/v1/stp/defaults": {
+      "get": {
+        "operationId": "getStpDefaults",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Getstpdefaults",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Stp Defaults",
+        "tags": [
+          "stp"
+        ]
+      }
+    },
+    "/api/v1/stp/feeds": {
+      "get": {
+        "description": "List real raw Trial Balance & Holdings ingestion batches for the Data Hub.",
+        "operationId": "listIngestionFeeds",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "fund_group_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Fund Group Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/IngestionFeedOut"
+                  },
+                  "title": "Response Listingestionfeeds",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Ingestion Feeds",
+        "tags": [
+          "stp"
+        ]
+      }
+    },
+    "/api/v1/stp/fund-groups": {
+      "get": {
+        "operationId": "listFundGroups",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/FundGroupOut"
+                  },
+                  "title": "Response Listfundgroups",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Fund Groups",
+        "tags": [
+          "stp"
+        ]
+      },
+      "post": {
+        "operationId": "createFundGroup",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FundGroupCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FundGroupOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Fund Group",
+        "tags": [
+          "stp"
+        ]
+      }
+    },
+    "/api/v1/stp/funds/{fund_id}/ingest": {
+      "post": {
+        "description": "Upload a real CSV or Excel Trial Balance or Holdings feed and immediately run STP.",
+        "operationId": "ingestFundRawFeed",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "fund_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Fund Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_ingestFundRawFeed"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StpRunFundSummaryOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Ingest Fund Raw Feed",
+        "tags": [
+          "stp"
+        ]
+      }
+    },
+    "/api/v1/stp/funds/{fund_id}/pipeline": {
+      "get": {
+        "description": "Return the complete live data-flow view: Raw TB/Holdings -> Rules -> Workpapers -> Statements -> Monikers.",
+        "operationId": "getFundStpPipeline",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "fund_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Fund Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Fund Stp Pipeline",
+        "tags": [
+          "stp"
+        ]
+      }
+    },
+    "/api/v1/stp/funds/{fund_id}/recompute": {
+      "post": {
+        "operationId": "recomputeFundStp",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "fund_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Fund Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StpRunFundSummaryOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Recompute Fund Stp",
+        "tags": [
+          "stp"
+        ]
+      }
+    },
+    "/api/v1/stp/funds/{fund_id}/settings": {
+      "patch": {
+        "description": "Edit formatting, CoA mappings, workpaper rules, or visual styles and immediately recompute into Sidewinder.",
+        "operationId": "updateFundStpSettings",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "fund_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Fund Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FundSettingsPatchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StpRunFundSummaryOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Update Fund Stp Settings",
+        "tags": [
+          "stp"
+        ]
+      }
+    },
+    "/api/v1/stp/templates": {
+      "get": {
+        "operationId": "listReportTemplates",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "fund_group_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Fund Group Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "scope_level",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Scope Level"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ReportTemplateOut"
+                  },
+                  "title": "Response Listreporttemplates",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Report Templates",
+        "tags": [
+          "stp"
+        ]
+      },
+      "post": {
+        "operationId": "createReportTemplate",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReportTemplateCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportTemplateOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Report Template",
+        "tags": [
+          "stp"
+        ]
+      }
+    },
+    "/api/v1/stp/templates/{template_id}": {
+      "patch": {
+        "operationId": "updateReportTemplate",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "template_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Template Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReportTemplatePatchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportTemplateOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Update Report Template",
+        "tags": [
+          "stp"
+        ]
+      }
+    },
+    "/api/v1/stp/templates/{template_id}/propagate": {
+      "post": {
+        "description": "Apply template & execute Straight-Through Processing across all funds in a Client Group.",
+        "operationId": "propagateTemplateToGroup",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "template_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Template Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "fund_group_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Fund Group Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PropagateBatchResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Propagate Template To Group",
+        "tags": [
+          "stp"
         ]
       }
     }

@@ -67,6 +67,10 @@ async def seed() -> None:
                     )
                 )
 
+        from app.scripts.seed_stp_showcase import seed_stp_showcase_for_session
+
+        await seed_stp_showcase_for_session(session, tenant)
+
     await dispose_engine()
     print("Seed complete.")
 

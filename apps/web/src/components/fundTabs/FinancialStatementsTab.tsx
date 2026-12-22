@@ -22,6 +22,8 @@ export function FinancialStatementsTab(props: {
   realLoading?: boolean;
   onOpenPublishing?: () => void;
   onDownloadPdf?: () => void;
+  onOpenSettings?: () => void;
+  templateName?: string;
 }) {
   if (props.fund?.isRealBackend) {
     return (
@@ -31,6 +33,8 @@ export function FinancialStatementsTab(props: {
         loading={props.realLoading ?? false}
         onOpenPublishing={props.onOpenPublishing}
         onDownloadPdf={props.onDownloadPdf}
+        onOpenSettings={props.onOpenSettings}
+        templateName={props.templateName}
       />
     );
   }

@@ -21,15 +21,20 @@ export function RealFinancialStatementsView({
   loading,
   onOpenPublishing,
   onDownloadPdf,
+  onOpenSettings,
+  templateName,
 }: {
   fund: FundSeed;
   primaryDocument: ApiDocumentWorkspaceResponse | null;
   loading: boolean;
   onOpenPublishing?: () => void;
   onDownloadPdf?: () => void;
+  onOpenSettings?: () => void;
+  templateName?: string;
 }) {
   const statements = primaryDocument?.statements ?? [];
   const [selectedId, setSelectedId] = useState<string | null>(statements[0]?.id ?? null);
+  const [selectedLine, setSelectedLine] = useState<any | null>(null);
   const tableWrapRef = useRef<HTMLDivElement | null>(null);
   const [hasHorizontalOverflow, setHasHorizontalOverflow] = useState(false);
 
@@ -38,6 +43,10 @@ export function RealFinancialStatementsView({
       setSelectedId(statements[0].id);
     }
   }, [statements, selectedId]);
+
+  useEffect(() => {
+    setSelectedLine(null);
+  }, [selectedId]);
 
   const activeStmt = statements.find((s) => s.id === selectedId) ?? statements[0] ?? null;
 
@@ -65,7 +74,7 @@ export function RealFinancialStatementsView({
     !isTransposedMetricHeader &&
     (rawCols.length >= maxValCount + 1 ||
       (rawCols.length > 0 &&
-        /^(line\s+item|account|item|period|share\s+class|statistic|fund)/i.test(firstHeaderText)));
+        /^(line\s+item|account|item|period|share\s+class|statistic|fund|security)/i.test(firstHeaderText)));
 
   const labelHeader = firstColIsStub
     ? rawCols[0] || "Line Item"
@@ -115,7 +124,7 @@ export function RealFinancialStatementsView({
   if (loading) {
     return (
       <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", color: T.textMuted, ...SANS }}>
-        Loading harvested GAAP statements from PostgreSQL...
+        Loading canonical GAAP statements from PostgreSQL...
       </div>
     );
   }
@@ -126,10 +135,10 @@ export function RealFinancialStatementsView({
         <div style={{ maxWidth: 460, textAlign: "center", background: T.cardBg, border: `1px solid ${T.border}`, borderRadius: 12, padding: 28 }}>
           <div style={{ fontSize: 32, marginBottom: 10 }}>📑</div>
           <div style={{ ...SANS, fontSize: 16, fontWeight: 700, color: T.textPrimary, marginBottom: 6 }}>
-            No Financial Statements Harvested Yet
+            No Financial Statements Generated Yet
           </div>
           <div style={{ ...SANS, fontSize: 12.5, color: T.textMuted, marginBottom: 16 }}>
-            Import an SEC filing or upload PDF, Word, or Excel financial statements for this fund to populate canonical statements in the `fs` schema.
+            Upload a raw Trial Balance in Data Explorer or import an SEC/document filing to populate canonical statements in the `fs` schema.
           </div>
           {onOpenPublishing && (
             <button
@@ -155,103 +164,77 @@ export function RealFinancialStatementsView({
       {/* Left Statement Navigator */}
       <div
         style={{
-          width: 270,
+          width: 265,
           background: T.cardBg,
           borderRight: `1px solid ${T.border}`,
           display: "flex",
           flexDirection: "column",
+          overflowY: "auto",
           flexShrink: 0,
         }}
       >
         <div style={{ padding: "14px 16px", borderBottom: `1px solid ${T.border}` }}>
-          <div style={{ ...SANS, fontSize: 11, fontWeight: 700, color: T.textMuted, textTransform: "uppercase", letterSpacing: "0.05em" }}>
-            Financial Statements & Schedules
+          <div style={{ ...SANS, fontSize: 10.5, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", color: T.textMuted }}>
+            Canonical Statements ({statements.length})
           </div>
-          <div style={{ ...MONO, fontSize: 11, color: T.actionBase, marginTop: 4 }}>
-            {primaryDocument.sec_form || "Financials"} · {statements.length} table{statements.length === 1 ? "" : "s"}
-          </div>
+          {templateName && (
+            <div style={{ ...SANS, fontSize: 11, color: T.aiBase, fontWeight: 600, marginTop: 4 }}>
+              Template: {templateName}
+            </div>
+          )}
         </div>
-        <div style={{ flex: 1, overflowY: "auto", padding: 8 }}>
+        <div style={{ padding: 10, display: "flex", flexDirection: "column", gap: 6 }}>
           {statements.map((stmt) => {
-            const isSelected = activeStmt?.id === stmt.id;
+            const active = stmt.id === activeStmt?.id;
             return (
               <button
                 key={stmt.id}
                 onClick={() => setSelectedId(stmt.id)}
                 style={{
-                  width: "100%",
                   textAlign: "left",
                   padding: "10px 12px",
-                  marginBottom: 4,
-                  borderRadius: 7,
-                  border: `1px solid ${isSelected ? T.actionBase : "transparent"}`,
-                  background: isSelected ? T.actionBg : "transparent",
+                  borderRadius: 8,
+                  border: `1px solid ${active ? T.actionBase : T.border}`,
+                  background: active ? T.actionBg : "#fff",
                   cursor: "pointer",
-                  transition: "all 0.15s",
                 }}
               >
-                <div style={{ ...SANS, fontSize: 12.5, fontWeight: isSelected ? 700 : 600, color: isSelected ? T.actionBase : T.textPrimary, lineHeight: 1.35 }}>
-                  {stmt.title}
-                </div>
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: 4 }}>
-                  <span style={{ ...MONO, fontSize: 10, color: T.textMuted }}>
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
+                  <span style={{ ...MONO, fontSize: 9.5, fontWeight: 700, color: active ? T.actionBase : T.textMuted }}>
                     {TYPE_LABELS[stmt.statement_type] || stmt.statement_type}
                   </span>
-                  <span style={{ ...MONO, fontSize: 10, color: T.textMuted }}>
+                  <span style={{ ...MONO, fontSize: 9.5, color: T.textMuted }}>
                     {stmt.lines.length} rows
                   </span>
+                </div>
+                <div style={{ ...SANS, fontSize: 12, fontWeight: active ? 700 : 600, color: T.textPrimary, marginTop: 3 }}>
+                  {stmt.title}
                 </div>
               </button>
             );
           })}
         </div>
-        {onOpenPublishing && (
-          <div style={{ padding: 12, borderTop: `1px solid ${T.border}` }}>
-            <button
-              onClick={onOpenPublishing}
-              style={{
-                width: "100%",
-                ...SANS,
-                fontSize: 12,
-                fontWeight: 700,
-                padding: "9px 12px",
-                borderRadius: 7,
-                border: "none",
-                background: T.navyHeader,
-                color: "#fff",
-                cursor: "pointer",
-              }}
-            >
-              Publish in Sidewinder →
-            </button>
+        <div style={{ marginTop: "auto", padding: 12, borderTop: `1px solid ${T.border}`, background: "#f8fafc" }}>
+          <div style={{ ...SANS, fontSize: 11, color: T.textMuted, lineHeight: 1.4 }}>
+            💡 Click any statement row to inspect its <strong>raw GL provenance &amp; Largest-Remainder lineage</strong>.
           </div>
-        )}
+        </div>
       </div>
 
-      {/* Main Statement Canvas */}
-      <div style={{ flex: 1, overflowY: "auto", padding: "20px 24px" }}>
+      {/* Center Statement Table */}
+      <div style={{ flex: 1, overflowY: "auto", padding: 20, minWidth: 0 }}>
         {activeStmt && (
-          <div
-            style={{
-              maxWidth: 1120,
-              margin: "0 auto",
-              background: T.cardBg,
-              border: `1px solid ${T.border}`,
-              borderRadius: 10,
-              overflow: "hidden",
-              boxShadow: "0 2px 6px rgba(15, 23, 42, 0.04)",
-            }}
-          >
-            {/* Statement Header */}
+          <div style={{ background: T.cardBg, border: `1px solid ${T.border}`, borderRadius: 10, overflow: "hidden", boxShadow: "0 1px 3px rgba(0,0,0,0.04)" }}>
             <div
               style={{
-                padding: "16px 22px",
+                padding: "16px 20px",
                 borderBottom: `1px solid ${T.border}`,
                 display: "flex",
                 justifyContent: "space-between",
                 alignItems: "flex-start",
                 gap: 16,
                 background: "#fafbfc",
+                flexWrap: "wrap",
               }}
             >
               <div style={{ minWidth: 0, flex: 1 }}>
@@ -267,19 +250,19 @@ export function RealFinancialStatementsView({
                         activeStmt.source_type === "excel_binding"
                           ? "#ecfdf5"
                           : activeStmt.source_type === "core_fs"
-                            ? "#eff6ff"
+                            ? "#eef2ff"
                             : T.okBg,
                       color:
                         activeStmt.source_type === "excel_binding"
                           ? "#047857"
                           : activeStmt.source_type === "core_fs"
-                            ? "#1d4ed8"
+                            ? "#3730a3"
                             : T.okBase,
                       border: `1px solid ${
                         activeStmt.source_type === "excel_binding"
                           ? "#a7f3d0"
                           : activeStmt.source_type === "core_fs"
-                            ? "#bfdbfe"
+                            ? "#c7d2fe"
                             : T.okBorder
                       }`,
                     }}
@@ -287,7 +270,9 @@ export function RealFinancialStatementsView({
                     {activeStmt.source_type === "excel_binding"
                       ? `EXCEL DIRECT · ${primaryDocument.sec_form || "Workbook"}`
                       : activeStmt.source_type === "core_fs"
-                        ? `DOCUMENT UPLOAD · ${primaryDocument.sec_form || "Financials"}`
+                        ? primaryDocument.sec_form
+                          ? `DOCUMENT UPLOAD · ${primaryDocument.sec_form}`
+                          : "STP ENGINE · LIVE FROM RAW GL"
                         : `SEC EDGAR · ${primaryDocument.sec_form || "N-CSR"}`}
                   </span>
                   <span style={{ ...MONO, fontSize: 11, color: T.textMuted }}>
@@ -317,7 +302,26 @@ export function RealFinancialStatementsView({
                   {displaySubtitle ? ` — ${displaySubtitle}` : ""}
                 </div>
               </div>
-              <div style={{ display: "flex", gap: 8, alignItems: "center", flexShrink: 0 }}>
+              <div style={{ display: "flex", gap: 8, alignItems: "center", flexShrink: 0, flexWrap: "wrap" }}>
+                {onOpenSettings && (
+                  <button
+                    onClick={onOpenSettings}
+                    style={{
+                      ...SANS,
+                      fontSize: 11.5,
+                      fontWeight: 700,
+                      padding: "6px 12px",
+                      borderRadius: 6,
+                      border: `1px solid ${T.aiBorder}`,
+                      background: T.aiBg,
+                      color: T.aiBase,
+                      cursor: "pointer",
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    ⚙ Edit Template &amp; Scale
+                  </button>
+                )}
                 <button
                   onClick={handleExportCsv}
                   style={{
@@ -404,19 +408,29 @@ export function RealFinancialStatementsView({
                     const isSection = ln.row_type === "section_header";
                     const isTotal = ln.row_type === "total";
                     const isSubtotal = ln.row_type === "subtotal";
-                    const bg = isSection
-                      ? "#f1f5f9"
-                      : isTotal
-                        ? "#f8fafc"
-                        : rIdx % 2 === 1
-                          ? "#fcfdfe"
-                          : "#ffffff";
+                    const isSelected = selectedLine?.id === ln.id;
+                    const lin = (ln.source_lineage_json || {}) as Record<string, any>;
+                    const hasLrAdj =
+                      lin.rounding_adjustment && Number(lin.rounding_adjustment) !== 0;
+                    const bg = isSelected
+                      ? "#eef2ff"
+                      : isSection
+                        ? "#f1f5f9"
+                        : isTotal
+                          ? "#f8fafc"
+                          : rIdx % 2 === 1
+                            ? "#fcfdfe"
+                            : "#ffffff";
 
                     return (
                       <tr
                         key={ln.id}
+                        onClick={() => {
+                          if (!isSection) setSelectedLine(ln);
+                        }}
                         style={{
                           background: bg,
+                          cursor: isSection ? "default" : "pointer",
                           borderTop: isTotal || isSubtotal ? `1px solid ${T.textPrimary}` : undefined,
                           borderBottom: isTotal
                             ? `3px double ${T.textPrimary}`
@@ -438,7 +452,24 @@ export function RealFinancialStatementsView({
                             boxShadow: isWideTable ? "2px 0 4px rgba(15,23,42,0.06)" : undefined,
                           }}
                         >
-                          {ln.label}
+                          <span>{ln.label}</span>
+                          {hasLrAdj && (
+                            <span
+                              title="Largest Remainder auto-footing residual distributed here"
+                              style={{
+                                ...MONO,
+                                fontSize: 9.5,
+                                fontWeight: 700,
+                                marginLeft: 8,
+                                padding: "1px 5px",
+                                borderRadius: 4,
+                                background: "#fef3c7",
+                                color: "#92400e",
+                              }}
+                            >
+                              LR {Number(lin.rounding_adjustment) > 0 ? `+${lin.rounding_adjustment}` : lin.rounding_adjustment}
+                            </span>
+                          )}
                         </td>
                         {valueHeaders.map((_, cIdx) => {
                           const val = cleanVal(ln.values_json?.[cIdx] ?? "");
@@ -468,6 +499,100 @@ export function RealFinancialStatementsView({
           </div>
         )}
       </div>
+
+      {/* Right Cell-Level GL Provenance & Lineage Drawer */}
+      {selectedLine && (
+        <div
+          style={{
+            width: 340,
+            background: T.cardBg,
+            borderLeft: `1px solid ${T.border}`,
+            display: "flex",
+            flexDirection: "column",
+            overflowY: "auto",
+            flexShrink: 0,
+          }}
+        >
+          <div style={{ padding: "14px 16px", background: T.navyHeader, color: "#fff", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <div>
+              <div style={{ ...SANS, fontSize: 10, fontWeight: 700, textTransform: "uppercase", color: "#93c5fd" }}>
+                Cell-Level Data Lineage
+              </div>
+              <div style={{ ...SANS, fontSize: 13, fontWeight: 700, marginTop: 2 }}>
+                {selectedLine.label}
+              </div>
+            </div>
+            <button
+              onClick={() => setSelectedLine(null)}
+              style={{ background: "none", border: "none", color: "#cbd5e1", cursor: "pointer", fontSize: 16 }}
+            >
+              ✕
+            </button>
+          </div>
+          <div style={{ padding: 16, display: "flex", flexDirection: "column", gap: 12 }}>
+            <div style={{ background: T.appBg, border: `1px solid ${T.border}`, borderRadius: 8, padding: 10 }}>
+              <div style={{ ...SANS, fontSize: 10, fontWeight: 700, color: T.textMuted, textTransform: "uppercase" }}>
+                Formatted Display Value
+              </div>
+              <div style={{ ...MONO, fontSize: 18, fontWeight: 700, color: T.navyHeader, marginTop: 2 }}>
+                {selectedLine.values_json?.[0] || "—"}
+              </div>
+              {selectedLine.source_lineage_json?.raw_exact_total && (
+                <div style={{ ...MONO, fontSize: 11, color: T.textMuted, marginTop: 4 }}>
+                  Exact Unrounded: ${Number(selectedLine.source_lineage_json.raw_exact_total).toLocaleString("en-US", { minimumFractionDigits: 2 })}
+                </div>
+              )}
+            </div>
+
+            {selectedLine.source_lineage_json?.rule_id && (
+              <div style={{ ...SANS, fontSize: 11.5, color: T.textMuted, display: "flex", flexDirection: "column", gap: 3 }}>
+                <div><strong>Mapping Rule:</strong> <code style={MONO}>{selectedLine.source_lineage_json.rule_id}</code></div>
+                <div><strong>Unit Scale:</strong> <code style={MONO}>{selectedLine.source_lineage_json.unit_scale}</code></div>
+                <div><strong>Rounding:</strong> <code style={MONO}>{selectedLine.source_lineage_json.rounding_method}</code></div>
+              </div>
+            )}
+
+            {selectedLine.source_lineage_json?.formula && (
+              <div style={{ background: "#0f172a", color: "#93c5fd", padding: "8px 10px", borderRadius: 6, ...MONO, fontSize: 11 }}>
+                = {selectedLine.source_lineage_json.formula}
+              </div>
+            )}
+
+            {Array.isArray(selectedLine.source_lineage_json?.raw_accounts) &&
+              selectedLine.source_lineage_json.raw_accounts.length > 0 && (
+                <div>
+                  <div style={{ ...SANS, fontSize: 10.5, fontWeight: 700, color: T.textMuted, textTransform: "uppercase", marginBottom: 6 }}>
+                    Contributing Raw GL Accounts ({selectedLine.source_lineage_json.raw_accounts.length})
+                  </div>
+                  {selectedLine.source_lineage_json.raw_accounts.map((acct: any, i: number) => (
+                    <div
+                      key={i}
+                      style={{
+                        padding: "8px 10px",
+                        borderRadius: 6,
+                        border: `1px solid ${T.border}`,
+                        background: "#fff",
+                        marginBottom: 6,
+                      }}
+                    >
+                      <div style={{ display: "flex", justifyContent: "space-between", gap: 6 }}>
+                        <span style={{ ...MONO, fontSize: 11, fontWeight: 700, color: T.actionBase }}>
+                          {acct.account_code}
+                        </span>
+                        <span style={{ ...MONO, fontSize: 11, fontWeight: 700, color: T.textPrimary }}>
+                          ${Number(acct.mapped_amount).toLocaleString("en-US", { minimumFractionDigits: 2 })}
+                        </span>
+                      </div>
+                      <div style={{ ...SANS, fontSize: 11, color: T.textMuted, marginTop: 2 }}>
+                        {acct.account_name}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

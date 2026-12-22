@@ -475,6 +475,193 @@ export interface paths {
         patch: operations["updateStyleLibrary"];
         trace?: never;
     };
+    "/api/v1/stp/defaults": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Stp Defaults */
+        get: operations["getStpDefaults"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/stp/feeds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Ingestion Feeds
+         * @description List real raw Trial Balance & Holdings ingestion batches for the Data Hub.
+         */
+        get: operations["listIngestionFeeds"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/stp/fund-groups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Fund Groups */
+        get: operations["listFundGroups"];
+        put?: never;
+        /** Create Fund Group */
+        post: operations["createFundGroup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/stp/funds/{fund_id}/ingest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ingest Fund Raw Feed
+         * @description Upload a real CSV or Excel Trial Balance or Holdings feed and immediately run STP.
+         */
+        post: operations["ingestFundRawFeed"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/stp/funds/{fund_id}/pipeline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Fund Stp Pipeline
+         * @description Return the complete live data-flow view: Raw TB/Holdings -> Rules -> Workpapers -> Statements -> Monikers.
+         */
+        get: operations["getFundStpPipeline"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/stp/funds/{fund_id}/recompute": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Recompute Fund Stp */
+        post: operations["recomputeFundStp"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/stp/funds/{fund_id}/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update Fund Stp Settings
+         * @description Edit formatting, CoA mappings, workpaper rules, or visual styles and immediately recompute into Sidewinder.
+         */
+        patch: operations["updateFundStpSettings"];
+        trace?: never;
+    };
+    "/api/v1/stp/templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Report Templates */
+        get: operations["listReportTemplates"];
+        put?: never;
+        /** Create Report Template */
+        post: operations["createReportTemplate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/stp/templates/{template_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update Report Template */
+        patch: operations["updateReportTemplate"];
+        trace?: never;
+    };
+    "/api/v1/stp/templates/{template_id}/propagate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Propagate Template To Group
+         * @description Apply template & execute Straight-Through Processing across all funds in a Client Group.
+         */
+        post: operations["propagateTemplateToGroup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -616,6 +803,26 @@ export interface components {
             /** Report Date */
             report_date?: string | null;
         };
+        /** Body_ingestFundRawFeed */
+        Body_ingestFundRawFeed: {
+            /**
+             * Auto Recompute
+             * @default true
+             */
+            auto_recompute: boolean;
+            /** @default TRIAL_BALANCE */
+            feed_type: components["schemas"]["FeedType"];
+            /**
+             * File
+             * Format: binary
+             */
+            file: string;
+            /**
+             * Source System
+             * @default Manual Upload
+             */
+            source_system: string;
+        };
         /** Body_inspectBulkDocuments */
         Body_inspectBulkDocuments: {
             /** Default Client Name */
@@ -749,6 +956,43 @@ export interface components {
             page_range?: number[] | null;
             /** Sheet Names */
             sheet_names?: string[] | null;
+        };
+        /** CrossCheckOut */
+        CrossCheckOut: {
+            /** Category */
+            category: string;
+            /**
+             * Computed At
+             * Format: date-time
+             */
+            computed_at: string;
+            /** Details */
+            details: {
+                [key: string]: unknown;
+            };
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Lhs Label */
+            lhs_label: string;
+            /** Lhs Value */
+            lhs_value: string;
+            /** Rhs Label */
+            rhs_label: string;
+            /** Rhs Value */
+            rhs_value: string;
+            /** Rule Code */
+            rule_code: string;
+            /** Status */
+            status: string;
+            /** Title */
+            title: string;
+            /** Tolerance */
+            tolerance: string;
+            /** Variance */
+            variance: string;
         };
         /** DetectedBulkFundItem */
         DetectedBulkFundItem: {
@@ -920,6 +1164,11 @@ export interface components {
              */
             updated_at: string;
         };
+        /**
+         * FeedType
+         * @enum {string}
+         */
+        FeedType: "TRIAL_BALANCE" | "HOLDINGS";
         /** FundCreateRequest */
         FundCreateRequest: {
             /**
@@ -947,6 +1196,61 @@ export interface components {
             /** Series */
             series?: string | null;
         };
+        /** FundGroupCreateRequest */
+        FundGroupCreateRequest: {
+            /**
+             * Accounting Standard
+             * @default US_GAAP_ASC946
+             */
+            accounting_standard: string;
+            /** Client Name */
+            client_name: string;
+            /** Default Template Id */
+            default_template_id?: string | null;
+            /** Group Code */
+            group_code: string;
+            /** Group Name */
+            group_name: string;
+            /**
+             * Regime
+             * @default US_1940_ACT
+             */
+            regime: string;
+        };
+        /** FundGroupOut */
+        FundGroupOut: {
+            /** Accounting Standard */
+            accounting_standard: string;
+            /** Client Name */
+            client_name: string;
+            /** Default Template Id */
+            default_template_id: string | null;
+            /** Default Template Name */
+            default_template_name?: string | null;
+            /**
+             * Fund Count
+             * @default 0
+             */
+            fund_count: number;
+            /** Group Code */
+            group_code: string;
+            /** Group Name */
+            group_name: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Isolation Namespace */
+            isolation_namespace: string;
+            /** Regime */
+            regime: string;
+            /**
+             * Total Net Assets
+             * @default 0
+             */
+            total_net_assets: string;
+        };
         /**
          * FundLifecycleStatus
          * @enum {string}
@@ -972,6 +1276,8 @@ export interface components {
             document_count: number;
             /** Fund Code */
             fund_code: string;
+            /** Fund Group Id */
+            fund_group_id?: string | null;
             /** Fund Type */
             fund_type: string;
             /**
@@ -1014,6 +1320,8 @@ export interface components {
              * @default 0
              */
             statement_count: number;
+            /** Template Override Id */
+            template_override_id?: string | null;
             /**
              * Tenant Id
              * Format: uuid
@@ -1029,6 +1337,41 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+        };
+        /** FundSettingsPatchRequest */
+        FundSettingsPatchRequest: {
+            /** Formatting Json */
+            formatting_json?: {
+                [key: string]: unknown;
+            } | null;
+            /** Mapping Rules Json */
+            mapping_rules_json?: {
+                [key: string]: unknown;
+            }[] | null;
+            /**
+             * Propagate To Group
+             * @default false
+             */
+            propagate_to_group: boolean;
+            /**
+             * Reset Fund Override
+             * @default false
+             */
+            reset_fund_override: boolean;
+            /** Style Overrides Json */
+            style_overrides_json?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Target Scope
+             * @description 'FUND_OVERRIDE' (affects only this fund) or 'CLIENT_GROUP' (updates group template & optionally propagates)
+             * @default FUND_OVERRIDE
+             */
+            target_scope: string;
+            /** Workpaper Rules Json */
+            workpaper_rules_json?: {
+                [key: string]: unknown;
+            }[] | null;
         };
         /** FundShareClassSummary */
         FundShareClassSummary: {
@@ -1068,6 +1411,76 @@ export interface components {
             status: string;
             /** Storage */
             storage: string;
+        };
+        /** HoldingRowOut */
+        HoldingRowOut: {
+            /** Asset Class */
+            asset_class: string;
+            /** Cost Basis */
+            cost_basis: string;
+            /** Country */
+            country: string;
+            /** Currency */
+            currency: string;
+            /** Fair Value Level */
+            fair_value_level: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Market Value */
+            market_value: string;
+            /** Quantity */
+            quantity: string;
+            /** Sector */
+            sector: string;
+            /** Security Id */
+            security_id: string;
+            /** Security Name */
+            security_name: string;
+            /** Ticker */
+            ticker: string | null;
+        };
+        /** IngestionFeedOut */
+        IngestionFeedOut: {
+            /** Checksum Sha256 */
+            checksum_sha256: string;
+            /** Client Name */
+            client_name: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Feed Type */
+            feed_type: string;
+            /** Filename */
+            filename: string;
+            /** Fund Code */
+            fund_code: string;
+            /** Fund Group Id */
+            fund_group_id: string | null;
+            /** Fund Group Name */
+            fund_group_name: string | null;
+            /**
+             * Fund Id
+             * Format: uuid
+             */
+            fund_id: string;
+            /** Fund Name */
+            fund_name: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Row Count */
+            row_count: number;
+            /** Source System */
+            source_system: string;
+            /** Status */
+            status: string;
         };
         /** LoginRequest */
         LoginRequest: {
@@ -1188,6 +1601,77 @@ export interface components {
          * @enum {string}
          */
         PeriodStatus: "OPEN" | "IN_REVIEW" | "LOCKED" | "RESTATED";
+        /** PipelineResponse */
+        PipelineResponse: {
+            /** Available Templates */
+            available_templates: components["schemas"]["ReportTemplateOut"][];
+            /** Batches */
+            batches: components["schemas"]["IngestionFeedOut"][];
+            /** Client Name */
+            client_name: string;
+            /** Cross Checks */
+            cross_checks: components["schemas"]["CrossCheckOut"][];
+            /** Effective Template Id */
+            effective_template_id: string | null;
+            /** Effective Template Name */
+            effective_template_name: string;
+            /** Effective Template Version */
+            effective_template_version: number;
+            /** Formatting */
+            formatting: {
+                [key: string]: unknown;
+            };
+            /** Fund Code */
+            fund_code: string;
+            fund_group: components["schemas"]["FundGroupOut"] | null;
+            /**
+             * Fund Id
+             * Format: uuid
+             */
+            fund_id: string;
+            /** Fund Name */
+            fund_name: string;
+            /** Has Raw Data */
+            has_raw_data: boolean;
+            /** Holdings */
+            holdings: components["schemas"]["HoldingRowOut"][];
+            /** Inheritance Map */
+            inheritance_map: {
+                [key: string]: string;
+            };
+            /** Mapping Rules */
+            mapping_rules: {
+                [key: string]: unknown;
+            }[];
+            /** Monikers */
+            monikers: {
+                [key: string]: string;
+            };
+            /** Period Label */
+            period_label: string | null;
+            /** Primary Document Id */
+            primary_document_id: string | null;
+            /** Statements */
+            statements: {
+                [key: string]: unknown;
+            }[];
+            /** Style Overrides */
+            style_overrides: {
+                [key: string]: unknown;
+            };
+            /** Template Chain */
+            template_chain: {
+                [key: string]: unknown;
+            }[];
+            /** Trial Balance */
+            trial_balance: components["schemas"]["TrialBalanceRowOut"][];
+            /** Workpaper Rules */
+            workpaper_rules: {
+                [key: string]: unknown;
+            }[];
+            /** Workpapers */
+            workpapers: components["schemas"]["WorkpaperOut"][];
+        };
         /** PrincipalResponse */
         PrincipalResponse: {
             /** Email */
@@ -1206,6 +1690,27 @@ export interface components {
              */
             user_id: string;
         };
+        /** PropagateBatchResponse */
+        PropagateBatchResponse: {
+            /** Elapsed Ms */
+            elapsed_ms: number;
+            /**
+             * Fund Group Id
+             * Format: uuid
+             */
+            fund_group_id: string;
+            /** Funds Processed */
+            funds_processed: number;
+            /** Results */
+            results: components["schemas"]["StpRunFundSummaryOut"][];
+            /**
+             * Template Id
+             * Format: uuid
+             */
+            template_id: string;
+            /** Template Name */
+            template_name: string;
+        };
         /**
          * PublishingMode
          * @enum {string}
@@ -1222,6 +1727,123 @@ export interface components {
             page_count: number;
             /** Pages */
             pages: string[];
+        };
+        /** ReportTemplateCreateRequest */
+        ReportTemplateCreateRequest: {
+            /** Code */
+            code: string;
+            /** Description */
+            description?: string | null;
+            /** Formatting Json */
+            formatting_json?: {
+                [key: string]: unknown;
+            };
+            /** Fund Group Id */
+            fund_group_id?: string | null;
+            /** Fund Id */
+            fund_id?: string | null;
+            /** Mapping Rules Json */
+            mapping_rules_json?: {
+                [key: string]: unknown;
+            }[];
+            /** Name */
+            name: string;
+            /** Parent Template Id */
+            parent_template_id?: string | null;
+            /**
+             * Regime
+             * @default US_1940_ACT
+             */
+            regime: string;
+            /** @default CLIENT_GROUP */
+            scope_level: components["schemas"]["TemplateScopeLevel"];
+            /** Style Overrides Json */
+            style_overrides_json?: {
+                [key: string]: unknown;
+            };
+            /** Workpaper Rules Json */
+            workpaper_rules_json?: {
+                [key: string]: unknown;
+            }[];
+        };
+        /** ReportTemplateOut */
+        ReportTemplateOut: {
+            /** Code */
+            code: string;
+            /** Description */
+            description: string | null;
+            /** Formatting Json */
+            formatting_json: {
+                [key: string]: unknown;
+            };
+            /** Fund Group Id */
+            fund_group_id: string | null;
+            /** Fund Group Name */
+            fund_group_name?: string | null;
+            /** Fund Id */
+            fund_id: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Is Active */
+            is_active: boolean;
+            /** Mapping Rules Json */
+            mapping_rules_json: {
+                [key: string]: unknown;
+            }[];
+            /** Name */
+            name: string;
+            /** Parent Template Id */
+            parent_template_id: string | null;
+            /** Regime */
+            regime: string;
+            /** Scope Level */
+            scope_level: string;
+            /** Style Overrides Json */
+            style_overrides_json: {
+                [key: string]: unknown;
+            };
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Version */
+            version: number;
+            /** Workpaper Rules Json */
+            workpaper_rules_json: {
+                [key: string]: unknown;
+            }[];
+        };
+        /** ReportTemplatePatchRequest */
+        ReportTemplatePatchRequest: {
+            /** Description */
+            description?: string | null;
+            /** Formatting Json */
+            formatting_json?: {
+                [key: string]: unknown;
+            } | null;
+            /** Mapping Rules Json */
+            mapping_rules_json?: {
+                [key: string]: unknown;
+            }[] | null;
+            /** Name */
+            name?: string | null;
+            /**
+             * Propagate To Group
+             * @default false
+             */
+            propagate_to_group: boolean;
+            /** Style Overrides Json */
+            style_overrides_json?: {
+                [key: string]: unknown;
+            } | null;
+            /** Workpaper Rules Json */
+            workpaper_rules_json?: {
+                [key: string]: unknown;
+            }[] | null;
         };
         /** ReportingPeriodCreateRequest */
         ReportingPeriodCreateRequest: {
@@ -1454,6 +2076,38 @@ export interface components {
             /** Title */
             title: string;
         };
+        /** StpRunFundSummaryOut */
+        StpRunFundSummaryOut: {
+            /** Cross Checks Passed */
+            cross_checks_passed: number;
+            /** Cross Checks Total */
+            cross_checks_total: number;
+            /** Fund Code */
+            fund_code: string;
+            /**
+             * Fund Id
+             * Format: uuid
+             */
+            fund_id: string;
+            /** Fund Name */
+            fund_name: string;
+            /** Net Assets */
+            net_assets: string;
+            /** Primary Document Id */
+            primary_document_id: string | null;
+            /** Statements Generated */
+            statements_generated: number;
+            /** Template Id */
+            template_id: string | null;
+            /** Template Name */
+            template_name: string;
+            /** Template Version */
+            template_version: number;
+            /** Unmapped Accounts */
+            unmapped_accounts: number;
+            /** Workpapers Computed */
+            workpapers_computed: number;
+        };
         /** StyleLibraryResponse */
         StyleLibraryResponse: {
             /**
@@ -1483,6 +2137,47 @@ export interface components {
             tokens_json: {
                 [key: string]: unknown;
             };
+        };
+        /**
+         * TemplateScopeLevel
+         * @enum {string}
+         */
+        TemplateScopeLevel: "SYSTEM" | "CLIENT_GROUP" | "FUND_OVERRIDE";
+        /** TrialBalanceRowOut */
+        TrialBalanceRowOut: {
+            /** Account Category */
+            account_category: string;
+            /** Account Code */
+            account_code: string;
+            /** Account Name */
+            account_name: string;
+            /** Credit */
+            credit: string;
+            /** Currency */
+            currency: string;
+            /** Debit */
+            debit: string;
+            /** Ending Balance */
+            ending_balance: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Is Mapped */
+            is_mapped: boolean;
+            /** Mapped Line Label */
+            mapped_line_label: string | null;
+            /** Mapped Rule Id */
+            mapped_rule_id: string | null;
+            /** Mapped Section */
+            mapped_section: string | null;
+            /** Mapped Statement */
+            mapped_statement: string | null;
+            /** Prior Balance */
+            prior_balance: string | null;
+            /** Sign Convention */
+            sign_convention: string | null;
         };
         /** TsrDocumentRef */
         TsrDocumentRef: {
@@ -1515,6 +2210,47 @@ export interface components {
             msg: string;
             /** Error Type */
             type: string;
+        };
+        /** WorkpaperOut */
+        WorkpaperOut: {
+            /** Category */
+            category: string;
+            /**
+             * Computed At
+             * Format: date-time
+             */
+            computed_at: string;
+            /** Computed Value */
+            computed_value: string;
+            /** Effective Value */
+            effective_value: string;
+            /** Formatted Value */
+            formatted_value: string;
+            /** Formula */
+            formula: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Is Overridden */
+            is_overridden: boolean;
+            /** Lineage */
+            lineage: {
+                [key: string]: unknown;
+            };
+            /** Name */
+            name: string;
+            /** Override Reason */
+            override_reason: string | null;
+            /** Override Value */
+            override_value: string | null;
+            /** Unit */
+            unit: string;
+            /** Var Key */
+            var_key: string;
+            /** Workpaper Key */
+            workpaper_key: string;
         };
     };
     responses: never;
@@ -2462,6 +3198,377 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StyleLibraryResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getStpDefaults: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    listIngestionFeeds: {
+        parameters: {
+            query?: {
+                fund_group_id?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IngestionFeedOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listFundGroups: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FundGroupOut"][];
+                };
+            };
+        };
+    };
+    createFundGroup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FundGroupCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FundGroupOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ingestFundRawFeed: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                fund_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_ingestFundRawFeed"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StpRunFundSummaryOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getFundStpPipeline: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                fund_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PipelineResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    recomputeFundStp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                fund_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StpRunFundSummaryOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    updateFundStpSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                fund_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FundSettingsPatchRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StpRunFundSummaryOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listReportTemplates: {
+        parameters: {
+            query?: {
+                fund_group_id?: string | null;
+                scope_level?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportTemplateOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    createReportTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReportTemplateCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportTemplateOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    updateReportTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                template_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReportTemplatePatchRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportTemplateOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    propagateTemplateToGroup: {
+        parameters: {
+            query?: {
+                fund_group_id?: string | null;
+            };
+            header?: never;
+            path: {
+                template_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PropagateBatchResponse"];
                 };
             };
             /** @description Validation Error */

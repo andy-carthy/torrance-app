@@ -844,7 +844,7 @@ export function Dashboard({
           onSelectFundFromGlobal={onSelectFundFromGlobal}
         />
       )}
-      {showTemplates && <TemplateConfigScreen onClose={() => setShowTemplates(false)} />}
+      {showTemplates && <TemplateConfigScreen isRealMode={Boolean(isRealMode)} onClose={() => setShowTemplates(false)} />}
       {showClientPortal && <ClientPortal onClose={() => setShowClientPortal(false)} />}
       {showAuditorPortal && <AuditorPortal onClose={() => setShowAuditorPortal(false)} />}
       {showSoc1 && <Soc1AuditReport onClose={() => setShowSoc1(false)} fundState={fundState} approvalState={approvalState} fundSeeds={fundSeeds} />}
