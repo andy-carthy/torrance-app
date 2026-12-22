@@ -64,6 +64,7 @@ export function FundView({
   initialTab = null,
   initialDocumentId = null,
   onOpenOnboarding,
+  onRequireRelogin,
 }: any) {
   const isReal = Boolean(fund?.isRealBackend && fund?.dbId);
   const [tab, setTab] = useState<string>(initialTab || (isReal ? "statements" : "exceptions"));
@@ -74,14 +75,29 @@ export function FundView({
   const [downloadingPdf, setDownloadingPdf] = useState(false);
   const [sharedTemplates, setSharedTemplates] = useState(WORKPAPER_TEMPLATES);
 
-  const { data: realWorkspace, isLoading: workspaceLoading } = useQuery<ApiFundWorkspaceResponse | null>({
+  const {
+    data: realWorkspace,
+    isLoading: workspaceLoading,
+    isError: workspaceError,
+    error: workspaceErrObj,
+    refetch: refetchWorkspace,
+  } = useQuery<ApiFundWorkspaceResponse>({
     queryKey: ["fund-workspace", fund?.dbId],
     enabled: isReal,
     queryFn: async () => {
-      const { data } = await apiClient.GET("/api/v1/funds/{fund_id}/workspace", {
+      const { data, error, response } = await apiClient.GET("/api/v1/funds/{fund_id}/workspace", {
         params: { path: { fund_id: fund.dbId } },
       });
-      return (data as ApiFundWorkspaceResponse) ?? null;
+      if (error || !data) {
+        const msg =
+          typeof error === "object" && error && "detail" in error
+            ? String((error as any).detail)
+            : response?.status === 401
+              ? "Your session expired. Please sign in again."
+              : `Unable to load fund workspace (HTTP ${response?.status ?? "network error"}).`;
+        throw new Error(msg);
+      }
+      return data as ApiFundWorkspaceResponse;
     },
   });
 
@@ -189,6 +205,9 @@ export function FundView({
         { key: "lpa_terms", label: "Key Economic Terms", slice2: true },
       ]
     : [
+        { key: "statements", label: "Financial Statements", slice2: false },
+        { key: "footnotes", label: "Footnote Editor", slice2: false },
+        { key: "publishing", label: "Publishing (Sidewinder)", slice2: false, accent: true, dividerAfter: true },
         { key: "exceptions", label: `Exceptions (${exceptions.length})`, slice2: false },
         { key: "ai_log", label: "AI Decision Log", slice2: false },
         { key: "explorer", label: "Data Explorer", slice2: false },
@@ -196,8 +215,6 @@ export function FundView({
         { key: "workpapers", label: "Workpapers", slice2: false },
         { key: "cross_checks", label: "Cross Checks", slice2: false },
         { key: "lpa_terms", label: "Key Economic Terms", slice2: false },
-        { key: "statements", label: "Financial Statements", slice2: false },
-        { key: "footnotes", label: "Footnote Editor", slice2: false },
       ];
 
   useEffect(() => {
@@ -209,19 +226,20 @@ export function FundView({
   const primaryDoc = realWorkspace?.primary_document ?? null;
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", height: "calc(100vh - 52px)" }}>
+    <div style={{ display: "flex", flexDirection: "column", height: "calc(100vh - 52px)", minHeight: 0 }}>
       <div
         style={{
           background: T.navyHeader,
-          padding: "8px 24px",
+          padding: "8px 20px",
           flexShrink: 0,
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
-          gap: 12,
+          flexWrap: "wrap",
+          gap: 10,
         }}
       >
-        <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0, flexWrap: "wrap" }}>
           <button
             onClick={onBack}
             title="Back to Fund Dashboard"
@@ -371,9 +389,9 @@ export function FundView({
           borderBottom: `1px solid ${T.border}`,
           padding: "0 16px",
           display: "flex",
+          flexWrap: "wrap",
           gap: 0,
           flexShrink: 0,
-          overflowX: "auto",
         }}
       >
         {TABS.map((t: any) => (
@@ -413,8 +431,36 @@ export function FundView({
         ))}
       </div>
 
-      <div style={{ flex: 1, overflow: "hidden", display: "flex", flexDirection: "column" }}>
-        {isReal && SLICE2_TABS.has(tab) ? (
+      <div style={{ flex: 1, overflow: "hidden", display: "flex", flexDirection: "column", minHeight: 0 }}>
+        {isReal && workspaceError && (tab === "statements" || tab === "footnotes") ? (
+          <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", padding: 32, background: T.appBg }}>
+            <div style={{ maxWidth: 480, textAlign: "center", background: T.cardBg, border: `1px solid ${T.errorBorder}`, borderRadius: 12, padding: 28 }}>
+              <div style={{ fontSize: 28, marginBottom: 10 }}>⚠️</div>
+              <div style={{ ...SANS, fontSize: 16, fontWeight: 700, color: T.textPrimary, marginBottom: 6 }}>
+                Unable to Load Fund Workspace
+              </div>
+              <div style={{ ...SANS, fontSize: 12.5, color: T.errorBase, marginBottom: 18 }}>
+                {workspaceErrObj instanceof Error ? workspaceErrObj.message : "Failed to fetch fund statements and footnotes from the API."}
+              </div>
+              <div style={{ display: "flex", gap: 10, justifyContent: "center" }}>
+                <button
+                  onClick={() => refetchWorkspace()}
+                  style={{ ...SANS, fontSize: 12, fontWeight: 700, padding: "8px 16px", borderRadius: 6, border: "none", background: T.actionBase, color: "#fff", cursor: "pointer" }}
+                >
+                  ↻ Retry
+                </button>
+                {onRequireRelogin && (
+                  <button
+                    onClick={onRequireRelogin}
+                    style={{ ...SANS, fontSize: 12, fontWeight: 600, padding: "8px 16px", borderRadius: 6, border: `1px solid ${T.border}`, background: "#fff", color: T.textPrimary, cursor: "pointer" }}
+                  >
+                    Sign In Again
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        ) : isReal && SLICE2_TABS.has(tab) ? (
           <Slice2PendingState tabKey={tab} fund={fund} onJumpToTab={(t) => setTab(t)} />
         ) : (
           <>
@@ -463,7 +509,7 @@ export function FundView({
                 exceptions={exceptions}
                 realPrimaryDocument={primaryDoc}
                 realLoading={workspaceLoading}
-                onOpenPublishing={isReal ? () => setTab("publishing") : undefined}
+                onOpenPublishing={isReal ? () => setTab("publishing") : () => setTab("publishing")}
                 onDownloadPdf={isReal ? handleDownloadRealPdf : undefined}
               />
             )}
@@ -473,17 +519,46 @@ export function FundView({
                 templates={sharedTemplates}
                 realPrimaryDocument={primaryDoc}
                 realLoading={workspaceLoading}
-                onOpenPublishing={isReal ? () => setTab("publishing") : undefined}
+                onOpenPublishing={() => setTab("publishing")}
               />
             )}
-            {tab === "publishing" && isReal && (
-              <SidewinderWorkspace
-                scopedFundId={fund.dbId}
-                initialDocumentId={publishDocId}
-                embedded={true}
-                onGoToOnboarding={() => (onOpenOnboarding ? onOpenOnboarding() : onBack())}
-              />
-            )}
+            {tab === "publishing" &&
+              (isReal ? (
+                <SidewinderWorkspace
+                  scopedFundId={fund.dbId}
+                  initialDocumentId={publishDocId}
+                  embedded={true}
+                  onGoToOnboarding={() => (onOpenOnboarding ? onOpenOnboarding() : onBack())}
+                />
+              ) : (
+                <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", padding: 32, background: T.appBg }}>
+                  <div style={{ maxWidth: 480, textAlign: "center", background: T.cardBg, border: `1px solid ${T.border}`, borderRadius: 12, padding: 28 }}>
+                    <div style={{ fontSize: 32, marginBottom: 10 }}>📄</div>
+                    <div style={{ ...SANS, fontSize: 16, fontWeight: 700, color: T.textPrimary, marginBottom: 6 }}>
+                      Sidewinder Live Publishing Requires API Sign-In
+                    </div>
+                    <div style={{ ...SANS, fontSize: 12.5, color: T.textMuted, marginBottom: 18 }}>
+                      You are viewing Offline Prototype mock data. Sign in to the Torrance API to compile live Typst pages, edit Notes & Style Libraries, and export print-ready PDFs in Sidewinder.
+                    </div>
+                    <div style={{ display: "flex", gap: 10, justifyContent: "center" }}>
+                      <button
+                        onClick={() => setShowFundPdf(true)}
+                        style={{ ...SANS, fontSize: 12, fontWeight: 600, padding: "8px 16px", borderRadius: 6, border: `1px solid ${T.border}`, background: "#fff", color: T.textPrimary, cursor: "pointer" }}
+                      >
+                        Preview Prototype PDF
+                      </button>
+                      {onRequireRelogin && (
+                        <button
+                          onClick={onRequireRelogin}
+                          style={{ ...SANS, fontSize: 12, fontWeight: 700, padding: "8px 16px", borderRadius: 6, border: "none", background: T.actionBase, color: "#fff", cursor: "pointer" }}
+                        >
+                          Sign In to Torrance API →
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              ))}
           </>
         )}
       </div>

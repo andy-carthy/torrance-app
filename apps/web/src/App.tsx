@@ -667,7 +667,8 @@ export default function App() {
           onAddThread={(excId: string, txt: string, uid?: string)=>handleAddThread(selectedFund.fund_id,excId,txt,uid)}
           onSubmit={()=>handleSubmit(selectedFund.fund_id)}
           onApprove={()=>handleApprove(selectedFund.fund_id)}
-          onBack={()=>{ setSelectedFund(null); setSelectedFundTab(null); setSelectedFundDocId(null); setView("dashboard"); }}
+          onBack={()=>{ setSelectedFund(null); setSelectedFundTab(null); setSelectedFundDocId(null); setDashSubView("client"); setView("dashboard"); }}
+          onRequireRelogin={handleLogout}
           demoActiveExcId={demoActiveExcId}
           demoTypingText={demoTypingText}
           demoShouldSubmit={demoShouldSubmit}

@@ -37,13 +37,28 @@ export function SidewinderWorkspace({
     if (initialDocumentId) setSelectedDocId(initialDocumentId);
   }, [initialDocumentId]);
 
-  const { data: docs = [], isLoading: docsLoading } = useQuery({
+  const {
+    data: docs = [],
+    isLoading: docsLoading,
+    isError: docsError,
+    error: docsErrObj,
+    refetch: refetchDocs,
+  } = useQuery({
     queryKey: ["sidewinder-docs", scopedFundId ?? "all"],
     queryFn: async () => {
-      const { data } = await apiClient.GET("/api/v1/sidewinder/documents", {
+      const { data, error, response } = await apiClient.GET("/api/v1/sidewinder/documents", {
         params: scopedFundId ? { query: { fund_id: scopedFundId } } : undefined,
       });
-      return data ?? [];
+      if (error || !data) {
+        const msg =
+          typeof error === "object" && error && "detail" in error
+            ? String((error as any).detail)
+            : response?.status === 401
+              ? "Your session expired. Please sign in again."
+              : `Unable to load Sidewinder documents (HTTP ${response?.status ?? "network error"}).`;
+        throw new Error(msg);
+      }
+      return data;
     },
   });
 
@@ -211,6 +226,46 @@ export function SidewinderWorkspace({
 
   const containerHeight = embedded ? "100%" : "calc(100vh - 52px)";
 
+  if (docsError) {
+    return (
+      <div
+        style={{
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "center",
+          justifyContent: "center",
+          height: containerHeight,
+          padding: 32,
+          textAlign: "center",
+        }}
+      >
+        <div style={{ fontSize: 36, marginBottom: 10 }}>⚠️</div>
+        <div style={{ ...SANS, fontSize: 18, fontWeight: 700, color: T.textPrimary }}>
+          Unable to Load Sidewinder Documents
+        </div>
+        <div style={{ ...SANS, fontSize: 12.5, color: T.errorBase, maxWidth: 440, margin: "8px 0 18px" }}>
+          {docsErrObj instanceof Error ? docsErrObj.message : "Failed to load Sidewinder documents from the API."}
+        </div>
+        <button
+          onClick={() => refetchDocs()}
+          style={{
+            ...SANS,
+            fontSize: 12.5,
+            fontWeight: 700,
+            padding: "9px 18px",
+            borderRadius: 7,
+            border: "none",
+            background: T.actionBase,
+            color: "#fff",
+            cursor: "pointer",
+          }}
+        >
+          ↻ Retry
+        </button>
+      </div>
+    );
+  }
+
   if (!docsLoading && docs.length === 0) {
     return (
       <div
@@ -229,8 +284,8 @@ export function SidewinderWorkspace({
           No Sidewinder Documents Yet
         </div>
         <div style={{ ...SANS, fontSize: 13, color: T.textMuted, maxWidth: 440, margin: "8px 0 22px" }}>
-          Import a fund&apos;s N-CSR Shareholder Report or Statutory Prospectus from SEC EDGAR to
-          generate statements, Notes Library, Style Library, and real Typst pages.
+          Onboard a fund via SEC EDGAR or upload PDF, Word, or Excel documents to generate
+          statements, Notes Library, Style Library, and real Typst pages.
         </div>
         <button
           onClick={onGoToOnboarding}
@@ -312,6 +367,7 @@ export function SidewinderWorkspace({
           >
             <option value="ALL">All Types ({docs.length})</option>
             <option value="SHAREHOLDER_REPORT">Financial Reports (N-CSR)</option>
+            <option value="FINANCIAL_STATEMENTS">Financial Statements (Upload)</option>
             <option value="TSR">Class TSRs (Rule 30e-1)</option>
             <option value="PROSPECTUS">Prospectuses</option>
           </select>

@@ -14,15 +14,7 @@ import { RealFinancialStatementsView } from './RealFinancialStatementsView';
 import type { FundSeed, Exception } from '../../types';
 import type { ApiDocumentWorkspaceResponse } from '../../lib/fundMapper';
 
-export function FinancialStatementsTab({
-  fund,
-  fxOverrideActive,
-  exceptions = [],
-  realPrimaryDocument = null,
-  realLoading = false,
-  onOpenPublishing,
-  onDownloadPdf,
-}: {
+export function FinancialStatementsTab(props: {
   fund?: any;
   fxOverrideActive?: boolean;
   exceptions?: any[];
@@ -31,18 +23,29 @@ export function FinancialStatementsTab({
   onOpenPublishing?: () => void;
   onDownloadPdf?: () => void;
 }) {
-  if (fund?.isRealBackend) {
+  if (props.fund?.isRealBackend) {
     return (
       <RealFinancialStatementsView
-        fund={fund}
-        primaryDocument={realPrimaryDocument}
-        loading={realLoading}
-        onOpenPublishing={onOpenPublishing}
-        onDownloadPdf={onDownloadPdf}
+        fund={props.fund}
+        primaryDocument={props.realPrimaryDocument ?? null}
+        loading={props.realLoading ?? false}
+        onOpenPublishing={props.onOpenPublishing}
+        onDownloadPdf={props.onDownloadPdf}
       />
     );
   }
+  return <PrototypeFinancialStatementsTab {...props} />;
+}
 
+function PrototypeFinancialStatementsTab({
+  fund,
+  fxOverrideActive,
+  exceptions = [],
+}: {
+  fund?: any;
+  fxOverrideActive?: boolean;
+  exceptions?: any[];
+}) {
   const [activeStmt, setActiveStmt] = useState("soa");
   const [generating, setGenerating] = useState(false);
   const [generated,  setGenerated]  = useState(false);

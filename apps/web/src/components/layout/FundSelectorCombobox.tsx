@@ -19,7 +19,7 @@ export function FundSelectorCombobox({fund, fundSeeds, onSelectFund}) {
 
   return (
     <div ref={ref} style={{position:"relative"}}>
-      <button onClick={() => { setOpen(!open); setSearch(""); }} style={{...SANS, fontWeight:700, fontSize:14, color:"#fff", background:"#253547", border:"1px solid #374151", borderRadius:6, padding:"4px 12px", cursor:"pointer", display:"flex", alignItems:"center", gap:8, minWidth:320, justifyContent:"space-between", height:32}}>
+      <button onClick={() => { setOpen(!open); setSearch(""); }} style={{...SANS, fontWeight:700, fontSize:14, color:"#fff", background:"#253547", border:"1px solid #374151", borderRadius:6, padding:"4px 12px", cursor:"pointer", display:"flex", alignItems:"center", gap:8, minWidth:200, maxWidth:340, justifyContent:"space-between", height:32}}>
         <div style={{overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap"}}>{fund.name}</div>
         <span style={{fontSize:10, color:"#9ca3af"}}>▼</span>
       </button>

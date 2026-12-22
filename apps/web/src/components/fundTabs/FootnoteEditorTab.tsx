@@ -8,14 +8,7 @@ import { RealFootnoteEditorView } from './RealFootnoteEditorView';
 import type { FundSeed, WorkpaperTemplate } from '../../types';
 import type { ApiDocumentWorkspaceResponse } from '../../lib/fundMapper';
 
-export function FootnoteEditorTab({
-  fund,
-  FS_DYNAMIC = null,
-  templates = WORKPAPER_TEMPLATES,
-  realPrimaryDocument = null,
-  realLoading = false,
-  onOpenPublishing,
-}: {
+export function FootnoteEditorTab(props: {
   fund?: any;
   FS_DYNAMIC?: any;
   templates?: any[];
@@ -23,17 +16,28 @@ export function FootnoteEditorTab({
   realLoading?: boolean;
   onOpenPublishing?: () => void;
 }) {
-  if (fund?.isRealBackend) {
+  if (props.fund?.isRealBackend) {
     return (
       <RealFootnoteEditorView
-        fund={fund}
-        primaryDocument={realPrimaryDocument}
-        loading={realLoading}
-        onOpenPublishing={onOpenPublishing}
+        fund={props.fund}
+        primaryDocument={props.realPrimaryDocument ?? null}
+        loading={props.realLoading ?? false}
+        onOpenPublishing={props.onOpenPublishing}
       />
     );
   }
+  return <PrototypeFootnoteEditorTab {...props} />;
+}
 
+function PrototypeFootnoteEditorTab({
+  fund,
+  FS_DYNAMIC = null,
+  templates = WORKPAPER_TEMPLATES,
+}: {
+  fund?: any;
+  FS_DYNAMIC?: any;
+  templates?: any[];
+}) {
   const [footnotes,setFootnotes]=useState(AI_FOOTNOTES);
   const [activeId,setActiveId]=useState("fn-1");
   const [editContent,setEditContent]=useState({});
