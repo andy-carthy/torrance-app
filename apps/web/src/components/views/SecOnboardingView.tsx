@@ -4,6 +4,125 @@ import { T, MONO, SANS } from "../../theme/tokens";
 import { apiClient, getStoredAccessToken } from "../../lib/api";
 
 type FilingCategory = "N_CSR" | "PROSPECTUS";
+type RegulatoryRegime =
+  | "EXEMPT_PRIVATE"
+  | "NON_US_OFFSHORE"
+  | "NON_SEC_INSTITUTIONAL"
+  | "SEC_REGISTERED";
+type DocumentPurpose =
+  | "ANNUAL_FINANCIALS"
+  | "INTERIM_FINANCIALS"
+  | "QUARTERLY_REPORT"
+  | "OFFERING_DOC"
+  | "EXCEL_STATEMENTS";
+
+const REGIME_OPTIONS: {
+  value: RegulatoryRegime;
+  label: string;
+  sublabel: string;
+  defaultStructure: string;
+}[] = [
+  {
+    value: "EXEMPT_PRIVATE",
+    label: "Exempt / Private Fund",
+    sublabel: "Reg D · 3(c)(1) / 3(c)(7) · Non-SEC",
+    defaultStructure: "Private Equity",
+  },
+  {
+    value: "NON_US_OFFSHORE",
+    label: "Non-U.S. / Offshore",
+    sublabel: "Cayman · UCITS · AIFMD · SICAV",
+    defaultStructure: "Offshore / Cayman Fund",
+  },
+  {
+    value: "NON_SEC_INSTITUTIONAL",
+    label: "Non-SEC Institutional",
+    sublabel: "CIT · CPO/CTA · SMA · Pension",
+    defaultStructure: "Collective Investment Trust (CIT)",
+  },
+  {
+    value: "SEC_REGISTERED",
+    label: "SEC Registered (1940 Act)",
+    sublabel: "OEF · ETF · CEF · Interval · BDC · UIT",
+    defaultStructure: "Open-End Mutual Fund (OEF)",
+  },
+];
+
+const FUND_STRUCTURE_GROUPS: { group: string; options: string[] }[] = [
+  {
+    group: "Exempt / Private Funds (Non-SEC)",
+    options: [
+      "Private Equity",
+      "Hedge Fund",
+      "Private Credit",
+      "Real Estate / Infrastructure",
+      "Venture Capital",
+      "Fund of Funds",
+    ],
+  },
+  {
+    group: "Non-U.S. / Offshore Vehicles",
+    options: [
+      "Offshore / Cayman Fund",
+      "UCITS / AIFMD",
+      "Luxembourg SICAV",
+    ],
+  },
+  {
+    group: "Non-SEC Institutional Vehicles",
+    options: [
+      "Collective Investment Trust (CIT)",
+      "Commodity Pool (CPO / CTA)",
+      "Separately Managed Account (SMA)",
+      "Pension / Endowment",
+    ],
+  },
+  {
+    group: "SEC Registered (1940 Act)",
+    options: [
+      "Open-End Mutual Fund (OEF)",
+      "Exchange-Traded Fund (ETF)",
+      "Closed-End Fund (CEF)",
+      "Interval / Tender Offer Fund",
+      "Business Development Company (BDC)",
+      "Money Market Fund (2a-7)",
+      "Unit Investment Trust (UIT)",
+    ],
+  },
+];
+
+const DOCUMENT_PURPOSE_OPTIONS: { value: DocumentPurpose; label: string }[] = [
+  { value: "ANNUAL_FINANCIALS", label: "Annual Financial Statements (Audited / Unaudited)" },
+  { value: "INTERIM_FINANCIALS", label: "Semi-Annual / Interim Financial Statements" },
+  { value: "QUARTERLY_REPORT", label: "Quarterly Investor / Partner Report" },
+  { value: "OFFERING_DOC", label: "Offering Memorandum / PPM / Prospectus" },
+  { value: "EXCEL_STATEMENTS", label: "Financial Statements Workbook (Excel Direct)" },
+];
+
+const ACCOUNTING_STANDARD_OPTIONS = [
+  "US GAAP (ASC 946)",
+  "IFRS",
+  "Tax Basis",
+  "Statutory / Local GAAP",
+];
+
+const BASE_CURRENCY_OPTIONS = ["USD", "EUR", "GBP", "CAD", "CHF", "JPY"];
+
+function getFileFormatBadge(filename: string): {
+  label: string;
+  bg: string;
+  color: string;
+  border: string;
+} {
+  const lower = filename.toLowerCase();
+  if (lower.endsWith(".xlsx") || lower.endsWith(".xlsm")) {
+    return { label: "EXCEL", bg: "#ecfdf5", color: "#047857", border: "#a7f3d0" };
+  }
+  if (lower.endsWith(".docx")) {
+    return { label: "WORD", bg: "#eff6ff", color: "#1d4ed8", border: "#bfdbfe" };
+  }
+  return { label: "PDF", bg: "#fef2f2", color: "#b91c1c", border: "#fecaca" };
+}
 
 interface TsrDocumentRef {
   document_id: string;
@@ -19,9 +138,12 @@ interface OnboardingResult {
   lifecycle_status: string;
   period_id: string;
   period_label: string;
-  sec_filing_id: string;
+  sec_filing_id?: string | null;
   form_type: string;
-  filing_category: FilingCategory;
+  filing_category?: FilingCategory | null;
+  regulatory_regime?: string | null;
+  fund_structure?: string | null;
+  source_formats?: string[];
   document_id: string;
   style_library_id: string;
   statement_count: number;
@@ -106,12 +228,19 @@ export function SecOnboardingView({
   const [batchSummary, setBatchSummary] = useState<BatchOnboardingResult | null>(null);
   const [singleSummary, setSingleSummary] = useState<OnboardingResult | null>(null);
 
-  // Upload fallback state
-  const [uploadCik, setUploadCik] = useState("0000999001");
-  const [uploadEntity, setUploadEntity] = useState("Torrance Demo Mutual Fund");
-  const [uploadCategory, setUploadCategory] = useState<FilingCategory>("N_CSR");
-  const [uploadForm, setUploadForm] = useState("N-CSR");
-  const [uploadFile, setUploadFile] = useState<File | null>(null);
+  // Multi-format Document Upload state (Non-SEC, Exempt, Offshore, Institutional, Registered)
+  const [docRegime, setDocRegime] = useState<RegulatoryRegime>("EXEMPT_PRIVATE");
+  const [docStructure, setDocStructure] = useState("Private Equity");
+  const [docPurpose, setDocPurpose] = useState<DocumentPurpose>("ANNUAL_FINANCIALS");
+  const [docFundName, setDocFundName] = useState("");
+  const [docSponsorName, setDocSponsorName] = useState("");
+  const [docFundCode, setDocFundCode] = useState("");
+  const [docReportDate, setDocReportDate] = useState("2025-12-31");
+  const [docAccounting, setDocAccounting] = useState("US GAAP (ASC 946)");
+  const [docCurrency, setDocCurrency] = useState("USD");
+  const [docPublishingMode, setDocPublishingMode] = useState<"FULL" | "SIDEWINDER_STANDALONE">("FULL");
+  const [docFiles, setDocFiles] = useState<File[]>([]);
+  const [dragActive, setDragActive] = useState(false);
   const [uploading, setUploading] = useState(false);
 
   const { data: samples = [] } = useQuery({
@@ -239,39 +368,102 @@ export function SecOnboardingView({
     }
   };
 
+  const appendSelectedFiles = (incoming: FileList | File[]) => {
+    const allowedExt = [".pdf", ".docx", ".xlsx", ".xlsm"];
+    const valid: File[] = [];
+    const rejected: string[] = [];
+    Array.from(incoming).forEach((f) => {
+      const lower = f.name.toLowerCase();
+      if (allowedExt.some((ext) => lower.endsWith(ext))) {
+        valid.push(f);
+      } else {
+        rejected.push(f.name);
+      }
+    });
+    if (rejected.length > 0) {
+      setImportError(
+        `Unsupported file(s): ${rejected.join(", ")}. Please upload PDF (.pdf), Word (.docx), or Excel (.xlsx, .xlsm) files.`
+      );
+    } else {
+      setImportError(null);
+    }
+    if (valid.length > 0) {
+      setDocFiles((prev) => {
+        const existingKeys = new Set(prev.map((p) => `${p.name}:${p.size}`));
+        const merged = [...prev];
+        valid.forEach((f) => {
+          const key = `${f.name}:${f.size}`;
+          if (!existingKeys.has(key)) {
+            merged.push(f);
+            existingKeys.add(key);
+          }
+        });
+        return merged;
+      });
+    }
+  };
+
+  const removeSelectedFile = (index: number) => {
+    setDocFiles((prev) => prev.filter((_, i) => i !== index));
+  };
+
+  const handleRegimeSelect = (nextRegime: RegulatoryRegime) => {
+    setDocRegime(nextRegime);
+    const meta = REGIME_OPTIONS.find((r) => r.value === nextRegime);
+    if (meta) {
+      setDocStructure(meta.defaultStructure);
+    }
+    if (nextRegime === "NON_US_OFFSHORE") {
+      setDocAccounting("IFRS");
+    } else if (docAccounting === "IFRS") {
+      setDocAccounting("US GAAP (ASC 946)");
+    }
+  };
+
   const handleUploadSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!uploadFile) return;
+    if (docFiles.length === 0 || !docFundName.trim()) return;
     setUploading(true);
     setImportError(null);
     setBatchSummary(null);
     setSingleSummary(null);
     try {
       const fd = new FormData();
-      fd.append("cik", uploadCik);
-      fd.append("entity_name", uploadEntity);
-      fd.append("form_type", uploadForm);
-      fd.append("filing_category", uploadCategory);
-      fd.append("accession_number", `LOCAL-${Date.now()}`);
-      fd.append("file", uploadFile);
+      fd.append("fund_name", docFundName.trim());
+      if (docSponsorName.trim()) fd.append("client_name", docSponsorName.trim());
+      if (docFundCode.trim()) fd.append("fund_code", docFundCode.trim());
+      fd.append("regulatory_regime", docRegime);
+      fd.append("fund_structure", docStructure);
+      fd.append("document_purpose", docPurpose);
+      fd.append("accounting_standard", docAccounting);
+      fd.append("base_currency", docCurrency);
+      fd.append("publishing_mode", docPublishingMode);
+      if (docReportDate) fd.append("report_date", docReportDate);
+      docFiles.forEach((f) => fd.append("files", f));
 
       const token = getStoredAccessToken();
       const base = import.meta.env.VITE_API_BASE_URL ?? "";
-      const resp = await fetch(`${base}/api/v1/onboarding/sec/import-html`, {
+      const resp = await fetch(`${base}/api/v1/onboarding/documents/import`, {
         method: "POST",
         headers: token ? { Authorization: `Bearer ${token}` } : {},
         body: fd,
       });
       const json = await resp.json();
       if (!resp.ok) {
-        setImportError(json?.detail || "Upload import failed.");
+        setImportError(
+          typeof json?.detail === "string"
+            ? json.detail
+            : "Document onboarding failed. Please verify the files and fields."
+        );
       } else {
         setSingleSummary(json as OnboardingResult);
+        setDocFiles([]);
         await qc.invalidateQueries({ queryKey: ["funds"] });
         await qc.invalidateQueries({ queryKey: ["sidewinder-docs"] });
+        window.scrollTo({ top: 0, behavior: "smooth" });
       }
     } catch (err: any) {
-      setImportError(err?.message || "Failed to upload filing HTML.");
+      setImportError(err?.message || "Failed to upload fund documents.");
     } finally {
       setUploading(false);
     }
@@ -321,8 +513,9 @@ export function SecOnboardingView({
             Automated Fund Onboarding
           </div>
           <div style={{ ...SANS, fontSize: 13, color: T.textMuted, marginTop: 3 }}>
-            Detect filing type & all funds in an SEC N-CSR or Prospectus, confirm which funds to
-            onboard, analyze Notes & monikers for every fund, and build per-class TSRs for N-1A filers.
+            {mode === "sec"
+              ? "Pull SEC N-CSR or Prospectus filings live from EDGAR, confirm which funds to onboard, extract Notes & monikers, and build per-class TSRs for N-1A filers."
+              : "Onboard Exempt Private, Offshore, Non-SEC Institutional, or 1940 Act Registered funds from PDF, Word (.docx), and/or Excel (.xlsx/.xlsm) files."}
           </div>
         </div>
 
@@ -337,7 +530,10 @@ export function SecOnboardingView({
           }}
         >
           <button
-            onClick={() => setMode("sec")}
+            onClick={() => {
+              setMode("sec");
+              setImportError(null);
+            }}
             style={{
               ...SANS,
               fontSize: 12,
@@ -353,7 +549,10 @@ export function SecOnboardingView({
             SEC EDGAR Live Pull
           </button>
           <button
-            onClick={() => setMode("upload")}
+            onClick={() => {
+              setMode("upload");
+              setImportError(null);
+            }}
             style={{
               ...SANS,
               fontSize: 12,
@@ -366,7 +565,7 @@ export function SecOnboardingView({
               cursor: "pointer",
             }}
           >
-            Upload Filing HTML
+            Document Upload (PDF / Word / Excel)
           </button>
         </div>
       </div>
@@ -605,32 +804,133 @@ export function SecOnboardingView({
             }}
           >
             <div>
-              <div style={{ ...SANS, fontSize: 15, fontWeight: 700, color: T.okBase }}>
-                ✓ Imported {singleSummary.fund_name} ({singleSummary.form_type})
+              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                <span style={{ ...SANS, fontSize: 15, fontWeight: 700, color: T.okBase }}>
+                  ✓ Onboarded {singleSummary.fund_name} ({singleSummary.form_type})
+                </span>
+                {singleSummary.regulatory_regime && (
+                  <span
+                    style={{
+                      ...MONO,
+                      fontSize: 10,
+                      fontWeight: 700,
+                      padding: "2px 7px",
+                      borderRadius: 4,
+                      background: "#fff",
+                      color: T.textPrimary,
+                      border: `1px solid ${T.okBorder}`,
+                    }}
+                  >
+                    {singleSummary.regulatory_regime}
+                  </span>
+                )}
+                {singleSummary.fund_structure && (
+                  <span
+                    style={{
+                      ...MONO,
+                      fontSize: 10,
+                      fontWeight: 700,
+                      padding: "2px 7px",
+                      borderRadius: 4,
+                      background: T.actionBg,
+                      color: T.actionBase,
+                      border: "1px solid #bfdbfe",
+                    }}
+                  >
+                    {singleSummary.fund_structure}
+                  </span>
+                )}
+                {(singleSummary.source_formats ?? []).map((fmt) => (
+                  <span
+                    key={fmt}
+                    style={{
+                      ...MONO,
+                      fontSize: 10,
+                      fontWeight: 700,
+                      padding: "2px 7px",
+                      borderRadius: 4,
+                      background: fmt === "EXCEL" ? "#ecfdf5" : fmt === "WORD" ? "#eff6ff" : "#fef2f2",
+                      color: fmt === "EXCEL" ? "#047857" : fmt === "WORD" ? "#1d4ed8" : "#b91c1c",
+                      border: `1px solid ${fmt === "EXCEL" ? "#a7f3d0" : fmt === "WORD" ? "#bfdbfe" : "#fecaca"}`,
+                    }}
+                  >
+                    {fmt}
+                  </span>
+                ))}
               </div>
-              <div style={{ ...SANS, fontSize: 12, color: T.textPrimary, marginTop: 4 }}>
-                Fund <strong>{singleSummary.fund_code}</strong> · {singleSummary.statement_count}{" "}
-                statements · {singleSummary.note_count} notes · {singleSummary.moniker_count}{" "}
-                monikers · {singleSummary.tsr_documents.length} TSRs
+              <div style={{ ...SANS, fontSize: 12, color: T.textPrimary, marginTop: 5 }}>
+                Fund <strong>{singleSummary.fund_code}</strong> · Period{" "}
+                <strong>{singleSummary.period_label}</strong> ·{" "}
+                <strong>{singleSummary.statement_count}</strong>{" "}
+                {singleSummary.statement_count === 1 ? "statement" : "statements"} ·{" "}
+                <strong>{singleSummary.note_count}</strong>{" "}
+                {singleSummary.note_count === 1 ? "note" : "notes"} ·{" "}
+                <strong>{singleSummary.moniker_count}</strong> monikers
               </div>
             </div>
-            <button
-              onClick={() => onOpenSidewinder(singleSummary.document_id)}
-              className="glow-btn"
-              style={{
-                ...SANS,
-                fontSize: 13,
-                fontWeight: 700,
-                padding: "10px 18px",
-                borderRadius: 7,
-                border: "none",
-                background: T.actionBase,
-                color: "#fff",
-                cursor: "pointer",
-              }}
-            >
-              View in Sidewinder →
-            </button>
+            <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+              {onBackToDashboard && (
+                <button
+                  onClick={onBackToDashboard}
+                  style={{
+                    ...SANS,
+                    fontSize: 12,
+                    fontWeight: 700,
+                    padding: "9px 14px",
+                    borderRadius: 7,
+                    border: `1px solid ${T.okBorder}`,
+                    background: "#fff",
+                    color: T.textPrimary,
+                    cursor: "pointer",
+                  }}
+                >
+                  View on Fund Dashboard
+                </button>
+              )}
+              {onOpenFundWorkspace && (
+                <button
+                  onClick={() => onOpenFundWorkspace(singleSummary.fund_id, "statements")}
+                  style={{
+                    ...SANS,
+                    fontSize: 12,
+                    fontWeight: 700,
+                    padding: "9px 14px",
+                    borderRadius: 7,
+                    border: `1px solid ${T.border}`,
+                    background: "#fff",
+                    color: T.actionBase,
+                    cursor: "pointer",
+                  }}
+                >
+                  Open Fund Workspace →
+                </button>
+              )}
+              <button
+                onClick={() =>
+                  onOpenFundWorkspace
+                    ? onOpenFundWorkspace(
+                        singleSummary.fund_id,
+                        "publishing",
+                        singleSummary.document_id
+                      )
+                    : onOpenSidewinder(singleSummary.document_id)
+                }
+                className="glow-btn"
+                style={{
+                  ...SANS,
+                  fontSize: 12.5,
+                  fontWeight: 700,
+                  padding: "9px 16px",
+                  borderRadius: 7,
+                  border: "none",
+                  background: T.actionBase,
+                  color: "#fff",
+                  cursor: "pointer",
+                }}
+              >
+                Open in Sidewinder →
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -1319,22 +1619,241 @@ export function SecOnboardingView({
             border: `1px solid ${T.border}`,
             borderRadius: 10,
             padding: 24,
-            maxWidth: 640,
+            maxWidth: 920,
           }}
         >
-          <div style={{ ...SANS, fontSize: 14, fontWeight: 700, marginBottom: 14 }}>
-            Upload SEC Filing HTML / XHTML
-          </div>
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginBottom: 12 }}>
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "flex-start",
+              gap: 12,
+              flexWrap: "wrap",
+              marginBottom: 18,
+            }}
+          >
             <div>
-              <label style={{ ...SANS, fontSize: 11, fontWeight: 600, color: T.textMuted }}>
-                CIK
+              <div style={{ ...SANS, fontSize: 16, fontWeight: 700, color: T.textPrimary }}>
+                Onboard Fund via PDF, Word, or Excel
+              </div>
+              <div style={{ ...SANS, fontSize: 12.5, color: T.textMuted, marginTop: 3 }}>
+                Supports Exempt Private Funds, Offshore / Non-U.S. vehicles, Non-SEC Institutional funds, and SEC Registered funds (OEF, ETF, CEF, BDC, Interval, UIT). No SEC CIK required.
+              </div>
+            </div>
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+              {[
+                { label: ".PDF", bg: "#fef2f2", color: "#b91c1c", border: "#fecaca" },
+                { label: ".DOCX", bg: "#eff6ff", color: "#1d4ed8", border: "#bfdbfe" },
+                { label: ".XLSX / .XLSM", bg: "#ecfdf5", color: "#047857", border: "#a7f3d0" },
+              ].map((b) => (
+                <span
+                  key={b.label}
+                  style={{
+                    ...MONO,
+                    fontSize: 10,
+                    fontWeight: 700,
+                    padding: "3px 8px",
+                    borderRadius: 4,
+                    background: b.bg,
+                    color: b.color,
+                    border: `1px solid ${b.border}`,
+                  }}
+                >
+                  {b.label}
+                </span>
+              ))}
+            </div>
+          </div>
+
+          {/* 1. Regulatory Regime Selector */}
+          <div style={{ marginBottom: 18 }}>
+            <label
+              style={{
+                ...SANS,
+                fontSize: 11,
+                fontWeight: 700,
+                color: T.textMuted,
+                textTransform: "uppercase",
+                letterSpacing: "0.04em",
+                display: "block",
+                marginBottom: 8,
+              }}
+            >
+              1. Regulatory Regime & Registration Status
+            </label>
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fit, minmax(195px, 1fr))",
+                gap: 10,
+              }}
+            >
+              {REGIME_OPTIONS.map((opt) => {
+                const active = docRegime === opt.value;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => handleRegimeSelect(opt.value)}
+                    style={{
+                      textAlign: "left",
+                      padding: "11px 13px",
+                      borderRadius: 8,
+                      border: `1.5px solid ${active ? T.actionBase : T.border}`,
+                      background: active ? T.actionBg : "#fff",
+                      cursor: "pointer",
+                      transition: "all 0.15s",
+                    }}
+                  >
+                    <div
+                      style={{
+                        ...SANS,
+                        fontSize: 12.5,
+                        fontWeight: 700,
+                        color: active ? T.actionBase : T.textPrimary,
+                      }}
+                    >
+                      {opt.label}
+                    </div>
+                    <div style={{ ...MONO, fontSize: 10, color: T.textMuted, marginTop: 3 }}>
+                      {opt.sublabel}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* 2. Fund Identity & Structure */}
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))",
+              gap: 14,
+              marginBottom: 14,
+            }}
+          >
+            <div>
+              <label style={{ ...SANS, fontSize: 11, fontWeight: 700, color: T.textMuted }}>
+                Fund Legal Name *
               </label>
               <input
                 type="text"
-                value={uploadCik}
-                onChange={(e) => setUploadCik(e.target.value)}
+                value={docFundName}
+                onChange={(e) => setDocFundName(e.target.value)}
+                placeholder="e.g. Apex Direct Lending Partners LP"
                 required
+                style={{
+                  ...SANS,
+                  width: "100%",
+                  marginTop: 4,
+                  padding: "9px 11px",
+                  borderRadius: 6,
+                  border: `1px solid ${T.border}`,
+                  fontSize: 13,
+                  boxSizing: "border-box",
+                }}
+              />
+            </div>
+
+            <div>
+              <label style={{ ...SANS, fontSize: 11, fontWeight: 700, color: T.textMuted }}>
+                Sponsor / GP / Investment Manager
+              </label>
+              <input
+                type="text"
+                value={docSponsorName}
+                onChange={(e) => setDocSponsorName(e.target.value)}
+                placeholder="e.g. Apex Credit Management LLC (optional)"
+                style={{
+                  ...SANS,
+                  width: "100%",
+                  marginTop: 4,
+                  padding: "9px 11px",
+                  borderRadius: 6,
+                  border: `1px solid ${T.border}`,
+                  fontSize: 13,
+                  boxSizing: "border-box",
+                }}
+              />
+            </div>
+
+            <div>
+              <label style={{ ...SANS, fontSize: 11, fontWeight: 700, color: T.textMuted }}>
+                Fund Structure / Vehicle Type *
+              </label>
+              <select
+                value={docStructure}
+                onChange={(e) => setDocStructure(e.target.value)}
+                style={{
+                  ...SANS,
+                  width: "100%",
+                  marginTop: 4,
+                  padding: "9px 11px",
+                  borderRadius: 6,
+                  border: `1px solid ${T.border}`,
+                  fontSize: 13,
+                  background: "#fff",
+                  boxSizing: "border-box",
+                }}
+              >
+                {FUND_STRUCTURE_GROUPS.map((grp) => (
+                  <optgroup key={grp.group} label={grp.group}>
+                    {grp.options.map((item) => (
+                      <option key={item} value={item}>
+                        {item}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {/* 3. Document Purpose, Reporting Period, Accounting Standard, Currency */}
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fit, minmax(195px, 1fr))",
+              gap: 14,
+              marginBottom: 14,
+            }}
+          >
+            <div>
+              <label style={{ ...SANS, fontSize: 11, fontWeight: 700, color: T.textMuted }}>
+                Document Type / Purpose
+              </label>
+              <select
+                value={docPurpose}
+                onChange={(e) => setDocPurpose(e.target.value as DocumentPurpose)}
+                style={{
+                  ...SANS,
+                  width: "100%",
+                  marginTop: 4,
+                  padding: "9px 10px",
+                  borderRadius: 6,
+                  border: `1px solid ${T.border}`,
+                  fontSize: 12.5,
+                  background: "#fff",
+                  boxSizing: "border-box",
+                }}
+              >
+                {DOCUMENT_PURPOSE_OPTIONS.map((p) => (
+                  <option key={p.value} value={p.value}>
+                    {p.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label style={{ ...SANS, fontSize: 11, fontWeight: 700, color: T.textMuted }}>
+                Reporting Period End Date
+              </label>
+              <input
+                type="date"
+                value={docReportDate}
+                onChange={(e) => setDocReportDate(e.target.value)}
                 style={{
                   ...MONO,
                   width: "100%",
@@ -1342,85 +1861,345 @@ export function SecOnboardingView({
                   padding: "8px 10px",
                   borderRadius: 6,
                   border: `1px solid ${T.border}`,
+                  fontSize: 12.5,
+                  boxSizing: "border-box",
                 }}
               />
             </div>
+
             <div>
-              <label style={{ ...SANS, fontSize: 11, fontWeight: 600, color: T.textMuted }}>
-                Filing Category
+              <label style={{ ...SANS, fontSize: 11, fontWeight: 700, color: T.textMuted }}>
+                Accounting Framework
               </label>
               <select
-                value={uploadCategory}
-                onChange={(e) => {
-                  const v = e.target.value as FilingCategory;
-                  setUploadCategory(v);
-                  setUploadForm(v === "PROSPECTUS" ? "485BPOS" : "N-CSR");
-                }}
+                value={docAccounting}
+                onChange={(e) => setDocAccounting(e.target.value)}
                 style={{
                   ...SANS,
                   width: "100%",
                   marginTop: 4,
-                  padding: "8px 10px",
+                  padding: "9px 10px",
                   borderRadius: 6,
                   border: `1px solid ${T.border}`,
+                  fontSize: 12.5,
+                  background: "#fff",
+                  boxSizing: "border-box",
                 }}
               >
-                <option value="N_CSR">N-CSR (Shareholder Report)</option>
-                <option value="PROSPECTUS">Prospectus (485BPOS / 497 / N-1A)</option>
+                {ACCOUNTING_STANDARD_OPTIONS.map((std) => (
+                  <option key={std} value={std}>
+                    {std}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label style={{ ...SANS, fontSize: 11, fontWeight: 700, color: T.textMuted }}>
+                Base Currency
+              </label>
+              <select
+                value={docCurrency}
+                onChange={(e) => setDocCurrency(e.target.value)}
+                style={{
+                  ...MONO,
+                  width: "100%",
+                  marginTop: 4,
+                  padding: "9px 10px",
+                  borderRadius: 6,
+                  border: `1px solid ${T.border}`,
+                  fontSize: 12.5,
+                  background: "#fff",
+                  boxSizing: "border-box",
+                }}
+              >
+                {BASE_CURRENCY_OPTIONS.map((ccy) => (
+                  <option key={ccy} value={ccy}>
+                    {ccy}
+                  </option>
+                ))}
               </select>
             </div>
           </div>
 
-          <div style={{ marginBottom: 12 }}>
-            <label style={{ ...SANS, fontSize: 11, fontWeight: 600, color: T.textMuted }}>
-              Fund / Registrant Legal Name
-            </label>
-            <input
-              type="text"
-              value={uploadEntity}
-              onChange={(e) => setUploadEntity(e.target.value)}
-              required
-              style={{
-                ...SANS,
-                width: "100%",
-                marginTop: 4,
-                padding: "8px 10px",
-                borderRadius: 6,
-                border: `1px solid ${T.border}`,
-              }}
-            />
-          </div>
-
-          <div style={{ marginBottom: 16 }}>
-            <label style={{ ...SANS, fontSize: 11, fontWeight: 600, color: T.textMuted }}>
-              HTML / XHTML Filing File
-            </label>
-            <input
-              type="file"
-              accept=".htm,.html,.xhtml"
-              onChange={(e) => setUploadFile(e.target.files?.[0] ?? null)}
-              required
-              style={{ display: "block", marginTop: 6, ...SANS, fontSize: 12 }}
-            />
-          </div>
-
-          <button
-            type="submit"
-            disabled={uploading || !uploadFile}
+          {/* 4. Optional Fund Code & Publishing Mode */}
+          <div
             style={{
-              ...SANS,
-              fontSize: 13,
-              fontWeight: 700,
-              padding: "9px 18px",
-              borderRadius: 6,
-              border: "none",
-              background: T.actionBase,
-              color: "#fff",
-              cursor: uploading ? "wait" : "pointer",
+              display: "grid",
+              gridTemplateColumns: "1fr 1.6fr",
+              gap: 14,
+              marginBottom: 18,
             }}
           >
-            {uploading ? "Parsing & Compiling..." : "Import Filing into Sidewinder"}
-          </button>
+            <div>
+              <label style={{ ...SANS, fontSize: 11, fontWeight: 700, color: T.textMuted }}>
+                Fund Code / Internal ID (Optional)
+              </label>
+              <input
+                type="text"
+                value={docFundCode}
+                onChange={(e) => setDocFundCode(e.target.value)}
+                placeholder="Auto-generated if blank (no CIK needed)"
+                style={{
+                  ...MONO,
+                  width: "100%",
+                  marginTop: 4,
+                  padding: "9px 11px",
+                  borderRadius: 6,
+                  border: `1px solid ${T.border}`,
+                  fontSize: 12.5,
+                  boxSizing: "border-box",
+                }}
+              />
+            </div>
+
+            <div>
+              <label style={{ ...SANS, fontSize: 11, fontWeight: 700, color: T.textMuted }}>
+                Torrance Operating Mode
+              </label>
+              <div style={{ display: "flex", gap: 8, marginTop: 4 }}>
+                {[
+                  {
+                    value: "FULL" as const,
+                    title: "Full Torrance Platform",
+                    hint: "Statements + Notes + Controls + Sidewinder",
+                  },
+                  {
+                    value: "SIDEWINDER_STANDALONE" as const,
+                    title: "Sidewinder Standalone",
+                    hint: "Excel / Doc direct to publishing (Bespoke Private)",
+                  },
+                ].map((m) => {
+                  const active = docPublishingMode === m.value;
+                  return (
+                    <button
+                      key={m.value}
+                      type="button"
+                      onClick={() => setDocPublishingMode(m.value)}
+                      style={{
+                        flex: 1,
+                        textAlign: "left",
+                        padding: "7px 10px",
+                        borderRadius: 6,
+                        border: `1px solid ${active ? T.actionBase : T.border}`,
+                        background: active ? T.actionBg : "#fff",
+                        cursor: "pointer",
+                      }}
+                    >
+                      <div
+                        style={{
+                          ...SANS,
+                          fontSize: 11.5,
+                          fontWeight: 700,
+                          color: active ? T.actionBase : T.textPrimary,
+                        }}
+                      >
+                        {m.title}
+                      </div>
+                      <div style={{ ...SANS, fontSize: 10, color: T.textMuted, marginTop: 1 }}>
+                        {m.hint}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          {/* 5. Multi-file Dropzone (PDF, Word, Excel — single or combined) */}
+          <div style={{ marginBottom: 18 }}>
+            <label
+              style={{
+                ...SANS,
+                fontSize: 11,
+                fontWeight: 700,
+                color: T.textMuted,
+                textTransform: "uppercase",
+                letterSpacing: "0.04em",
+                display: "block",
+                marginBottom: 6,
+              }}
+            >
+              2. Upload Source Documents (Single File or Combined PDF / Word + Excel) *
+            </label>
+            <div
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDragActive(true);
+              }}
+              onDragLeave={() => setDragActive(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setDragActive(false);
+                if (e.dataTransfer.files?.length) {
+                  appendSelectedFiles(e.dataTransfer.files);
+                }
+              }}
+              style={{
+                border: `2px dashed ${dragActive ? T.actionBase : T.border}`,
+                borderRadius: 9,
+                padding: "20px 18px",
+                background: dragActive ? T.actionBg : "#fafbfc",
+                textAlign: "center",
+                transition: "all 0.15s",
+              }}
+            >
+              <div style={{ ...SANS, fontSize: 13, fontWeight: 700, color: T.textPrimary }}>
+                Drag & drop PDF, Word (.docx), or Excel (.xlsx / .xlsm) files here
+              </div>
+              <div style={{ ...SANS, fontSize: 12, color: T.textMuted, marginTop: 4 }}>
+                Tip: Combine an <strong>Excel workbook</strong> (precision statements & schedules) with a{" "}
+                <strong>PDF or Word file</strong> (Notes Library, monikers & visual styling) in one upload.
+              </div>
+              <div style={{ marginTop: 12 }}>
+                <label
+                  htmlFor="doc-upload-files"
+                  style={{
+                    ...SANS,
+                    display: "inline-block",
+                    fontSize: 12,
+                    fontWeight: 700,
+                    padding: "7px 14px",
+                    borderRadius: 6,
+                    border: `1px solid ${T.actionBase}`,
+                    background: "#fff",
+                    color: T.actionBase,
+                    cursor: "pointer",
+                  }}
+                >
+                  + Select PDF / Word / Excel Files
+                </label>
+                <input
+                  id="doc-upload-files"
+                  type="file"
+                  accept=".pdf,.docx,.xlsx,.xlsm"
+                  multiple
+                  onChange={(e) => {
+                    if (e.target.files?.length) {
+                      appendSelectedFiles(e.target.files);
+                    }
+                    e.target.value = "";
+                  }}
+                  style={{ display: "none" }}
+                />
+              </div>
+            </div>
+
+            {docFiles.length > 0 && (
+              <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 6 }}>
+                {docFiles.map((f, idx) => {
+                  const badge = getFileFormatBadge(f.name);
+                  return (
+                    <div
+                      key={`${f.name}-${idx}`}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        padding: "8px 12px",
+                        background: "#fff",
+                        border: `1px solid ${T.border}`,
+                        borderRadius: 7,
+                        gap: 10,
+                      }}
+                    >
+                      <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+                        <span
+                          style={{
+                            ...MONO,
+                            fontSize: 10,
+                            fontWeight: 700,
+                            padding: "2px 7px",
+                            borderRadius: 4,
+                            background: badge.bg,
+                            color: badge.color,
+                            border: `1px solid ${badge.border}`,
+                            flexShrink: 0,
+                          }}
+                        >
+                          {badge.label}
+                        </span>
+                        <span
+                          style={{
+                            ...SANS,
+                            fontSize: 12.5,
+                            fontWeight: 600,
+                            color: T.textPrimary,
+                            overflow: "hidden",
+                            textOverflow: "ellipsis",
+                            whiteSpace: "nowrap",
+                          }}
+                        >
+                          {f.name}
+                        </span>
+                        <span style={{ ...MONO, fontSize: 11, color: T.textMuted, flexShrink: 0 }}>
+                          {(f.size / 1024).toFixed(1)} KB
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => removeSelectedFile(idx)}
+                        style={{
+                          ...SANS,
+                          fontSize: 11,
+                          fontWeight: 700,
+                          color: T.errorBase,
+                          background: "none",
+                          border: "none",
+                          cursor: "pointer",
+                          padding: "2px 6px",
+                        }}
+                      >
+                        ✕ Remove
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              flexWrap: "wrap",
+              gap: 12,
+              paddingTop: 14,
+              borderTop: `1px solid ${T.border}`,
+            }}
+          >
+            <div style={{ ...SANS, fontSize: 11.5, color: T.textMuted }}>
+              Extracts statements, Notes Library, dynamic monikers, and Sidewinder Typst IR automatically.
+            </div>
+            <button
+              type="submit"
+              disabled={uploading || docFiles.length === 0 || !docFundName.trim()}
+              className="glow-btn"
+              style={{
+                ...SANS,
+                fontSize: 13,
+                fontWeight: 700,
+                padding: "10px 20px",
+                borderRadius: 7,
+                border: "none",
+                background:
+                  uploading || docFiles.length === 0 || !docFundName.trim()
+                    ? T.textMuted
+                    : T.actionBase,
+                color: "#fff",
+                cursor:
+                  uploading || docFiles.length === 0 || !docFundName.trim()
+                    ? "not-allowed"
+                    : "pointer",
+              }}
+            >
+              {uploading
+                ? "Parsing Documents & Compiling Sidewinder..."
+                : `Onboard Fund from ${docFiles.length || ""} Document${docFiles.length === 1 ? "" : "s"} →`}
+            </button>
+          </div>
         </form>
       )}
     </div>

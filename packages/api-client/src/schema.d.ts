@@ -163,6 +163,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/onboarding/documents/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Import Fund Documents
+         * @description Onboard any fund (Non-SEC / Exempt / Offshore / Institutional / Registered) from PDF, Word, and/or Excel files.
+         */
+        post: operations["importFundDocuments"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/onboarding/sec/import": {
         parameters: {
             query?: never;
@@ -442,6 +462,46 @@ export interface components {
             total_statements: number;
             /** Total Tsr Documents */
             total_tsr_documents: number;
+        };
+        /** Body_importFundDocuments */
+        Body_importFundDocuments: {
+            /**
+             * Accounting Standard
+             * @default US GAAP (ASC 946)
+             */
+            accounting_standard: string;
+            /**
+             * Base Currency
+             * @default USD
+             */
+            base_currency: string;
+            /** Client Name */
+            client_name?: string | null;
+            /**
+             * Document Purpose
+             * @default ANNUAL_FINANCIALS
+             */
+            document_purpose: string;
+            /** Files */
+            files: string[];
+            /** Fund Code */
+            fund_code?: string | null;
+            /** Fund Name */
+            fund_name: string;
+            /**
+             * Fund Structure
+             * @default Private Equity
+             */
+            fund_structure: string;
+            /** @default FULL */
+            publishing_mode: components["schemas"]["PublishingMode"];
+            /**
+             * Regulatory Regime
+             * @default EXEMPT_PRIVATE
+             */
+            regulatory_regime: string;
+            /** Report Date */
+            report_date?: string | null;
         };
         /** Body_importSecFilingHtml */
         Body_importSecFilingHtml: {
@@ -814,7 +874,7 @@ export interface components {
              * Format: uuid
              */
             document_id: string;
-            filing_category: components["schemas"]["SecFilingCategory"];
+            filing_category?: components["schemas"]["SecFilingCategory"] | null;
             /** Form Type */
             form_type: string;
             /** Fund Code */
@@ -826,6 +886,8 @@ export interface components {
             fund_id: string;
             /** Fund Name */
             fund_name: string;
+            /** Fund Structure */
+            fund_structure?: string | null;
             /** Lifecycle Status */
             lifecycle_status: string;
             /** Moniker Count */
@@ -839,11 +901,12 @@ export interface components {
             period_id: string;
             /** Period Label */
             period_label: string;
-            /**
-             * Sec Filing Id
-             * Format: uuid
-             */
-            sec_filing_id: string;
+            /** Regulatory Regime */
+            regulatory_regime?: string | null;
+            /** Sec Filing Id */
+            sec_filing_id?: string | null;
+            /** Source Formats */
+            source_formats?: string[];
             /** Statement Count */
             statement_count: number;
             /** Steps Completed */
@@ -1541,6 +1604,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HealthResponse"];
+                };
+            };
+        };
+    };
+    importFundDocuments: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_importFundDocuments"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OnboardingSummaryResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

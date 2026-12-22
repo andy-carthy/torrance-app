@@ -41,7 +41,7 @@ export function GlobalHeader({view, fund, currentUser, onToggleRole, onLogout, o
         <div style={{width:1,height:20,background:"rgba(255,255,255,0.2)",flexShrink:0}}/>
         <div style={{...SANS,fontSize:12,color:"#cbd5e1",whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>
           {view==="ingestion" && "Ingestion Status"}
-          {view==="onboarding" && "SEC Onboarding"}
+          {view==="onboarding" && "Fund Onboarding"}
           {view==="sidewinder" && "Sidewinder"}
           {view==="dashboard" && "Fund Dashboard"}
           {view==="inbox"     && "My Notifications"}

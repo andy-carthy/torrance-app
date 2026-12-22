@@ -129,7 +129,7 @@ export function RealFinancialStatementsView({
             No Financial Statements Harvested Yet
           </div>
           <div style={{ ...SANS, fontSize: 12.5, color: T.textMuted, marginBottom: 16 }}>
-            Import an SEC N-CSR or Prospectus filing for this fund to populate canonical GAAP statements in the `fs` schema.
+            Import an SEC filing or upload PDF, Word, or Excel financial statements for this fund to populate canonical statements in the `fs` schema.
           </div>
           {onOpenPublishing && (
             <button
@@ -165,10 +165,10 @@ export function RealFinancialStatementsView({
       >
         <div style={{ padding: "14px 16px", borderBottom: `1px solid ${T.border}` }}>
           <div style={{ ...SANS, fontSize: 11, fontWeight: 700, color: T.textMuted, textTransform: "uppercase", letterSpacing: "0.05em" }}>
-            Harvested GAAP Statements
+            Financial Statements & Schedules
           </div>
           <div style={{ ...MONO, fontSize: 11, color: T.actionBase, marginTop: 4 }}>
-            {primaryDocument.sec_form || "SEC"} · {statements.length} table{statements.length === 1 ? "" : "s"}
+            {primaryDocument.sec_form || "Financials"} · {statements.length} table{statements.length === 1 ? "" : "s"}
           </div>
         </div>
         <div style={{ flex: 1, overflowY: "auto", padding: 8 }}>
@@ -263,12 +263,32 @@ export function RealFinancialStatementsView({
                       fontWeight: 700,
                       padding: "2px 7px",
                       borderRadius: 4,
-                      background: T.okBg,
-                      color: T.okBase,
-                      border: `1px solid ${T.okBorder}`,
+                      background:
+                        activeStmt.source_type === "excel_binding"
+                          ? "#ecfdf5"
+                          : activeStmt.source_type === "core_fs"
+                            ? "#eff6ff"
+                            : T.okBg,
+                      color:
+                        activeStmt.source_type === "excel_binding"
+                          ? "#047857"
+                          : activeStmt.source_type === "core_fs"
+                            ? "#1d4ed8"
+                            : T.okBase,
+                      border: `1px solid ${
+                        activeStmt.source_type === "excel_binding"
+                          ? "#a7f3d0"
+                          : activeStmt.source_type === "core_fs"
+                            ? "#bfdbfe"
+                            : T.okBorder
+                      }`,
                     }}
                   >
-                    SEC EDGAR · {primaryDocument.sec_form || "N-CSR"}
+                    {activeStmt.source_type === "excel_binding"
+                      ? `EXCEL DIRECT · ${primaryDocument.sec_form || "Workbook"}`
+                      : activeStmt.source_type === "core_fs"
+                        ? `DOCUMENT UPLOAD · ${primaryDocument.sec_form || "Financials"}`
+                        : `SEC EDGAR · ${primaryDocument.sec_form || "N-CSR"}`}
                   </span>
                   <span style={{ ...MONO, fontSize: 11, color: T.textMuted }}>
                     {fund.fund_id} · {primaryDocument.period_label}

@@ -524,3 +524,251 @@ async def test_n1a_per_class_tsr_harvest_and_delete(api_client: AsyncClient) -> 
     assert del_fund_resp.status_code == 204
     assert (await api_client.get(f"/api/v1/funds/{fund_id}", headers=headers)).status_code == 404
     assert (await api_client.get("/api/v1/funds", headers=headers)).json() == []
+
+
+def _build_sample_private_credit_xlsx() -> bytes:
+    import io
+
+    import openpyxl
+    from openpyxl.styles import Font, PatternFill
+
+    wb = openpyxl.Workbook()
+    ws_soa = wb.active
+    assert ws_soa is not None
+    ws_soa.title = "Statement of Assets"
+    ws_soa["A1"] = "Statement of Assets, Liabilities and Partners' Capital"
+    ws_soa["A1"].font = Font(name="Georgia", bold=True)
+    ws_soa["A1"].fill = PatternFill(start_color="1B365D", end_color="1B365D", fill_type="solid")
+    ws_soa["A2"] = "As of December 31, 2025 ($ in exact USD)"
+    rows_soa = [
+        ["Line Item", "December 31, 2025", "December 31, 2024"],
+        ["Assets", "", ""],
+        ["Senior secured loans, at fair value", 312500000, 265000000],
+        ["Cash and cash equivalents", 18500000, 14200000],
+        ["Total Assets", 331000000, 279200000],
+        ["Liabilities", "", ""],
+        ["Management fee payable", 1250000, 980000],
+        ["Total Liabilities", 1250000, 980000],
+        ["Partners' Capital", 329750000, 278220000],
+    ]
+    for r in rows_soa:
+        ws_soa.append(r)
+
+    ws_soo = wb.create_sheet("Statement of Operations")
+    ws_soo.append(["Statement of Operations"])
+    ws_soo.append(["Line Item", "Year Ended Dec 31, 2025"])
+    ws_soo.append(["Interest income", 28400000])
+    ws_soo.append(["Management fees", 4950000])
+    ws_soo.append(["Total Expenses", 6150000])
+    ws_soo.append(["Net Investment Income", 22250000])
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def _build_sample_private_credit_docx() -> bytes:
+    import io
+
+    from docx import Document as DocxDocument
+
+    doc = DocxDocument()
+    doc.add_heading("Note 1 - Organization and Structure", level=1)
+    doc.add_paragraph(
+        "Apex Direct Lending Partners LP is a Delaware limited partnership exempt from "
+        "registration under Section 3(c)(7) of the Investment Company Act of 1940, managed "
+        "by Apex Credit Management LLC for the period ended December 31, 2025."
+    )
+    doc.add_heading("Note 2 - Management Fee and Carried Interest", level=1)
+    doc.add_paragraph(
+        "The Investment Manager receives an annual management fee of 1.50% of invested capital "
+        "and a carried interest allocation of 15.0% over an 8.0% preferred return hurdle."
+    )
+    buf = io.BytesIO()
+    doc.save(buf)
+    return buf.getvalue()
+
+
+def _build_sample_offshore_pdf() -> bytes:
+    import typst
+
+    source = r"""
+#set page(paper: "us-letter", margin: 0.7in)
+#set text(font: "Liberation Serif", size: 10pt)
+
+= Horizon European Opportunities Fund (Cayman) Ltd.
+
+== Statement of Financial Condition
+
+#table(
+  columns: (2fr, 1fr),
+  stroke: 0.5pt,
+  [*Account*], [*December 31, 2025 (EUR)*],
+  [Investments at fair value], [145,000,000],
+  [Cash and margin deposits], [12,500,000],
+  [*Total Assets*], [*157,500,000*],
+  [Total Liabilities], [2,500,000],
+  [*Net Assets*], [*155,000,000*],
+)
+
+== Note 1 - Basis of Presentation
+Horizon European Opportunities Fund (Cayman) Ltd. is an exempted company incorporated in the Cayman Islands preparing its financial statements in accordance with IFRS for the period ended December 31, 2025.
+
+== Note 2 - Management and Performance Fees
+Horizon Capital Offshore Ltd. charges a management fee of 2.0% per annum and an annual performance fee of 20.0% subject to a high-water mark.
+"""
+    return bytes(typst.compile(source.encode("utf-8")))
+
+
+async def test_non_sec_excel_and_word_combined_onboarding(api_client: AsyncClient) -> None:
+    """Verify combined Excel + Word onboarding for an Exempt Private Credit fund (no SEC CIK)."""
+    suffix = uuid4().hex[:8]
+    email = f"priv-credit-{suffix}@torrance.com"
+    await create_tenant_and_user(
+        slug_prefix=f"pc-{suffix}", email=email, role=UserRole.ADMIN
+    )
+    token = (
+        await api_client.post(
+            "/api/v1/auth/login", json={"email": email, "password": "test-password-123"}
+        )
+    ).json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+
+    xlsx_bytes = _build_sample_private_credit_xlsx()
+    docx_bytes = _build_sample_private_credit_docx()
+
+    resp = await api_client.post(
+        "/api/v1/onboarding/documents/import",
+        headers=headers,
+        data={
+            "fund_name": "Apex Direct Lending Partners LP",
+            "client_name": "Apex Credit Management LLC",
+            "regulatory_regime": "EXEMPT_PRIVATE",
+            "fund_structure": "Private Credit",
+            "document_purpose": "ANNUAL_FINANCIALS",
+            "accounting_standard": "US GAAP (ASC 946)",
+            "base_currency": "USD",
+            "publishing_mode": "SIDEWINDER_STANDALONE",
+            "report_date": "2025-12-31",
+        },
+        files=[
+            (
+                "files",
+                (
+                    "apex_statements.xlsx",
+                    xlsx_bytes,
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                ),
+            ),
+            (
+                "files",
+                (
+                    "apex_notes.docx",
+                    docx_bytes,
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                ),
+            ),
+        ],
+    )
+    assert resp.status_code == 201, resp.text
+    summary = resp.json()
+    assert summary["sec_filing_id"] is None
+    assert summary["filing_category"] is None
+    assert summary["fund_code"].startswith("PVT-")
+    assert summary["regulatory_regime"] == "Exempt / Private"
+    assert summary["fund_structure"] == "Private Credit"
+    assert summary["source_formats"] == ["EXCEL", "WORD"]
+    assert summary["statement_count"] == 2
+    assert summary["note_count"] == 2
+
+    doc_id = summary["document_id"]
+    fund_id = summary["fund_id"]
+
+    ws = (await api_client.get(f"/api/v1/sidewinder/documents/{doc_id}", headers=headers)).json()
+    assert ws["document_type"] == "FINANCIAL_STATEMENTS"
+    assert {s["source_type"] for s in ws["statements"]} == {"excel_binding"}
+    assert ws["statements"][0]["columns_json"] == ["Line Item", "December 31, 2025", "December 31, 2024"]
+    assert ws["statements"][0]["lines"][0]["label"] == "Assets"
+    assert ws["moniker_values"]["NET_ASSETS"] == "$329,750,000.00"
+    assert ws["moniker_values"]["MANAGEMENT_FEE_RATE"] == "1.50%"
+    assert ws["moniker_values"]["PERFORMANCE_FEE_RATE"] == "15.0%"
+
+    # Verify enriched funds list & workspace work cleanly with zero SEC CIK
+    funds = (await api_client.get("/api/v1/funds", headers=headers)).json()
+    assert len(funds) == 1
+    assert funds[0]["id"] == fund_id
+    assert funds[0]["cik"] is None
+    assert funds[0]["fund_type"] == "Private Credit"
+    assert funds[0]["publishing_mode"] == "SIDEWINDER_STANDALONE"
+    assert funds[0]["statement_count"] == 2
+    assert funds[0]["note_count"] == 2
+
+    # Compile real Typst SVG pages + PDF
+    pages = await api_client.get(f"/api/v1/sidewinder/documents/{doc_id}/pages", headers=headers)
+    assert pages.status_code == 200
+    assert pages.json()["page_count"] >= 1
+    assert "<svg" in pages.json()["pages"][0]
+
+    pdf = await api_client.get(f"/api/v1/sidewinder/documents/{doc_id}/pdf", headers=headers)
+    assert pdf.status_code == 200
+    assert pdf.content.startswith(b"%PDF-")
+
+
+async def test_non_sec_pdf_offshore_and_invalid_extension_rejected(api_client: AsyncClient) -> None:
+    """Verify PDF onboarding for an Offshore Cayman IFRS fund + 422 on unsupported extensions."""
+    suffix = uuid4().hex[:8]
+    email = f"offshore-{suffix}@torrance.com"
+    await create_tenant_and_user(
+        slug_prefix=f"off-{suffix}", email=email, role=UserRole.ADMIN
+    )
+    token = (
+        await api_client.post(
+            "/api/v1/auth/login", json={"email": email, "password": "test-password-123"}
+        )
+    ).json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+
+    # Unsupported extension rejected cleanly
+    bad_resp = await api_client.post(
+        "/api/v1/onboarding/documents/import",
+        headers=headers,
+        data={"fund_name": "Bad Upload Fund"},
+        files=[("files", ("notes.txt", b"plain text not allowed", "text/plain"))],
+    )
+    assert bad_resp.status_code == 422
+
+    # Genuine PDF upload for Cayman Offshore IFRS fund in EUR
+    pdf_bytes = _build_sample_offshore_pdf()
+    resp = await api_client.post(
+        "/api/v1/onboarding/documents/import",
+        headers=headers,
+        data={
+            "fund_name": "Horizon European Opportunities Fund (Cayman) Ltd.",
+            "client_name": "Horizon Capital Offshore Ltd.",
+            "regulatory_regime": "NON_US_OFFSHORE",
+            "fund_structure": "Offshore / Cayman Fund",
+            "document_purpose": "ANNUAL_FINANCIALS",
+            "accounting_standard": "IFRS",
+            "base_currency": "EUR",
+            "publishing_mode": "FULL",
+            "report_date": "2025-12-31",
+        },
+        files=[("files", ("horizon_2025_ifrs.pdf", pdf_bytes, "application/pdf"))],
+    )
+    assert resp.status_code == 201, resp.text
+    summary = resp.json()
+    assert summary["fund_code"].startswith("OFF-")
+    assert summary["source_formats"] == ["PDF"]
+    assert summary["statement_count"] >= 1
+    assert summary["note_count"] >= 2
+
+    ws = (
+        await api_client.get(
+            f"/api/v1/sidewinder/documents/{summary['document_id']}", headers=headers
+        )
+    ).json()
+    assert ws["moniker_values"]["BASE_CURRENCY"] == "EUR"
+    assert ws["moniker_values"]["NET_ASSETS"] == "€155,000,000.00"
+    assert ws["moniker_values"]["MANAGEMENT_FEE_RATE"] == "2.0%"
+    assert ws["moniker_values"]["PERFORMANCE_FEE_RATE"] == "20.0%"
+

@@ -8,11 +8,13 @@ Supports:
     full Notes & Moniker analysis per fund and building per-class Sidewinder TSRs for N-1A filers
 """
 
+import re
 from collections import OrderedDict
 from datetime import date
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
@@ -25,6 +27,11 @@ from app.core.auth import AuthenticatedPrincipal, get_current_principal, require
 from app.core.database import get_db_session
 from app.core.decimal import quantize_money
 from app.core.storage import StorageAdapter, get_storage_adapter, tenant_object_key
+from app.engines.document_parser import (
+    SUPPORTED_UPLOAD_EXTENSIONS,
+    UploadedFilePayload,
+    parse_uploaded_documents,
+)
 from app.engines.sec_edgar import (
     CURATED_SAMPLE_CIKS,
     SecEdgarClient,
@@ -170,9 +177,12 @@ class OnboardingSummaryResponse(BaseModel):
     lifecycle_status: str
     period_id: UUID
     period_label: str
-    sec_filing_id: UUID
+    sec_filing_id: UUID | None = None
     form_type: str
-    filing_category: SecFilingCategory
+    filing_category: SecFilingCategory | None = None
+    regulatory_regime: str | None = None
+    fund_structure: str | None = None
+    source_formats: list[str] = Field(default_factory=list)
     document_id: UUID
     style_library_id: UUID
     statement_count: int
@@ -198,6 +208,45 @@ class BatchOnboardingSummaryResponse(BaseModel):
     funds: list[OnboardingSummaryResponse]
 
 
+REGULATORY_REGIME_META: dict[str, tuple[str, str, str]] = {
+    "EXEMPT_PRIVATE": (
+        "Exempt / Private Fund (Reg D · 3(c)(1)/3(c)(7))",
+        "Exempt / Private",
+        "PVT",
+    ),
+    "NON_US_OFFSHORE": (
+        "Non-U.S. / Offshore (Cayman / UCITS / AIFMD)",
+        "Offshore / Non-U.S.",
+        "OFF",
+    ),
+    "NON_SEC_INSTITUTIONAL": (
+        "Non-SEC Institutional (CIT / CPO-CTA / SMA)",
+        "Institutional",
+        "INST",
+    ),
+    "SEC_REGISTERED": (
+        "SEC Registered (1940 Act · OEF / ETF / CEF / BDC)",
+        "1940 Act",
+        "REG",
+    ),
+}
+
+DOCUMENT_PURPOSE_META: dict[str, tuple[str, str]] = {
+    "ANNUAL_FINANCIALS": ("Annual Financial Statements", "Annual Report"),
+    "INTERIM_FINANCIALS": ("Semi-Annual / Interim Financial Statements", "Interim Report"),
+    "QUARTERLY_REPORT": ("Quarterly Investor / Partner Report", "Quarterly Report"),
+    "OFFERING_DOC": ("Offering Memorandum / PPM / Prospectus", "Offering Doc"),
+    "EXCEL_STATEMENTS": ("Financial Statements Workbook (Excel Direct)", "Excel Direct"),
+}
+
+UPLOAD_CONTENT_TYPES: dict[str, str] = {
+    ".pdf": "application/pdf",
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ".xlsm": "application/vnd.ms-excel.sheet.macroEnabled.12",
+}
+
+
 def get_sec_client() -> SecEdgarClient:
     return SecEdgarClient()
 
@@ -209,6 +258,15 @@ def _build_fund_code(cik10: str, fund_section_index: int, multi_fund: bool) -> s
     return base
 
 
+def _build_upload_fund_code(prefix: str, fund_name: str, explicit_code: str | None) -> str:
+    if explicit_code and explicit_code.strip():
+        cleaned = re.sub(r"[^A-Za-z0-9\-_]+", "-", explicit_code.strip().upper()).strip("-")
+        if cleaned:
+            return cleaned[:64]
+    slug = re.sub(r"[^A-Za-z0-9]+", "", fund_name.upper())[:8] or "FUND"
+    return f"{prefix}-{slug}-{uuid4().hex[:4].upper()}"
+
+
 async def _upsert_sidewinder_document(
     session: AsyncSession,
     *,
@@ -216,23 +274,26 @@ async def _upsert_sidewinder_document(
     fund_id: UUID,
     period_id: UUID,
     style_library_id: UUID,
-    sec_filing_id: UUID,
+    sec_filing_id: UUID | None,
     title: str,
     document_type: SidewinderDocumentType,
     moniker_values: dict[str, str],
     ir_payload: dict[str, Any],
 ) -> SidewinderDocument:
     """Create or update in place when re-importing the same filing/fund/document title."""
-    existing = (
-        await session.execute(
-            select(SidewinderDocument).where(
-                SidewinderDocument.fund_id == fund_id,
-                SidewinderDocument.sec_filing_id == sec_filing_id,
-                SidewinderDocument.document_type == document_type.value,
-                SidewinderDocument.title == title,
-            )
+    stmt = select(SidewinderDocument).where(
+        SidewinderDocument.fund_id == fund_id,
+        SidewinderDocument.document_type == document_type.value,
+        SidewinderDocument.title == title,
+    )
+    if sec_filing_id is not None:
+        stmt = stmt.where(SidewinderDocument.sec_filing_id == sec_filing_id)
+    else:
+        stmt = stmt.where(
+            SidewinderDocument.sec_filing_id.is_(None),
+            SidewinderDocument.period_id == period_id,
         )
-    ).scalar_one_or_none()
+    existing = (await session.execute(stmt)).scalar_one_or_none()
     if existing is not None:
         existing.period_id = period_id
         existing.style_library_id = style_library_id
@@ -1058,3 +1119,335 @@ async def import_sec_filing_html(
         build_tsr=build_tsr,
         registration_form=reg_form,
     )
+
+
+@router.post(
+    "/documents/import",
+    response_model=OnboardingSummaryResponse,
+    status_code=status.HTTP_201_CREATED,
+    operation_id="importFundDocuments",
+)
+async def import_fund_documents(
+    fund_name: str = Form(...),
+    client_name: str | None = Form(default=None),
+    fund_code: str | None = Form(default=None),
+    regulatory_regime: str = Form("EXEMPT_PRIVATE"),
+    fund_structure: str = Form("Private Equity"),
+    document_purpose: str = Form("ANNUAL_FINANCIALS"),
+    accounting_standard: str = Form("US GAAP (ASC 946)"),
+    base_currency: str = Form("USD"),
+    publishing_mode: PublishingMode = Form(PublishingMode.FULL),
+    report_date: date | None = Form(default=None),
+    files: list[UploadFile] = File(...),
+    principal: AuthenticatedPrincipal = Depends(
+        require_roles(UserRole.ADMIN, UserRole.CONTROLLER, UserRole.PREPARER)
+    ),
+    session: AsyncSession = Depends(get_db_session),
+    storage: StorageAdapter = Depends(get_storage_adapter),
+) -> OnboardingSummaryResponse:
+    """Onboard any fund (Non-SEC / Exempt / Offshore / Institutional / Registered) from PDF, Word, and/or Excel files."""
+    clean_fund_name = fund_name.strip()
+    if not clean_fund_name:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Fund legal name is required.",
+        )
+
+    clean_currency = base_currency.strip().upper()
+    if len(clean_currency) != 3 or not clean_currency.isalpha():
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Base currency must be a 3-letter ISO currency code (e.g. USD, EUR, GBP).",
+        )
+
+    if not files:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Upload at least one PDF (.pdf), Word (.docx), or Excel (.xlsx/.xlsm) file.",
+        )
+
+    regime_key = regulatory_regime.strip().upper()
+    regime_label, regime_badge, code_prefix = REGULATORY_REGIME_META.get(
+        regime_key,
+        (regulatory_regime.strip() or "Exempt / Private Fund", "Private / Non-SEC", "FND"),
+    )
+    purpose_key = document_purpose.strip().upper()
+    purpose_title, purpose_short = DOCUMENT_PURPOSE_META.get(
+        purpose_key,
+        ("Financial Statements", "Financials"),
+    )
+    clean_structure = fund_structure.strip() or "Private Fund"
+    clean_sponsor = (client_name or "").strip() or clean_fund_name
+    clean_accounting = accounting_standard.strip() or "US GAAP (ASC 946)"
+
+    payloads: list[UploadedFilePayload] = []
+    for upload in files:
+        raw_name = Path(upload.filename or "").name
+        ext = Path(raw_name).suffix.lower()
+        if ext not in SUPPORTED_UPLOAD_EXTENSIONS:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=(
+                    f"Unsupported file '{raw_name or 'unnamed'}'. "
+                    "Supported formats: PDF (.pdf), Word (.docx), and Excel (.xlsx, .xlsm)."
+                ),
+            )
+        raw_bytes = await upload.read()
+        if not raw_bytes:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Uploaded file '{raw_name}' is empty.",
+            )
+        payloads.append(UploadedFilePayload(filename=raw_name, content=raw_bytes))
+
+    effective_date = report_date or date.today()
+    period_label = effective_date.strftime("%B %d, %Y")
+    period_start = date(effective_date.year, 1, 1)
+
+    try:
+        parsed = parse_uploaded_documents(
+            payloads,
+            fund_name=clean_fund_name,
+            client_name=clean_sponsor,
+            period_label=period_label,
+            fund_structure=clean_structure,
+            regulatory_regime=regime_label,
+            accounting_standard=clean_accounting,
+            base_currency=clean_currency,
+        )
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Unable to parse uploaded document(s): {exc}",
+        ) from exc
+
+    # 1. Create or reuse ref.funds anchor (no SEC CIK required)
+    resolved_code = _build_upload_fund_code(code_prefix, clean_fund_name, fund_code)
+    fund = (
+        await session.execute(select(Fund).where(Fund.fund_code == resolved_code))
+    ).scalar_one_or_none()
+    if fund is None:
+        fund = Fund(
+            tenant_id=principal.tenant_id,
+            fund_code=resolved_code,
+            name=clean_fund_name,
+            client_name=clean_sponsor,
+            series=regime_badge,
+            fund_type=clean_structure,
+            lifecycle_status=FundLifecycleStatus.CONFIGURING.value,
+            publishing_mode=publishing_mode.value,
+            base_currency=clean_currency,
+            net_assets=quantize_money(parsed.detected_net_assets or Decimal("0.0000")),
+        )
+        session.add(fund)
+        await session.flush()
+    else:
+        fund.name = clean_fund_name
+        fund.client_name = clean_sponsor
+        fund.series = regime_badge
+        fund.fund_type = clean_structure
+        fund.publishing_mode = publishing_mode.value
+        fund.base_currency = clean_currency
+        if parsed.detected_net_assets and parsed.detected_net_assets > Decimal("0"):
+            fund.net_assets = quantize_money(parsed.detected_net_assets)
+
+    # 2. Archive immutable uploaded source files in object storage
+    batch_id = uuid4().hex[:10]
+    stored_files: list[dict[str, Any]] = []
+    for p_item in payloads:
+        ext = Path(p_item.filename).suffix.lower()
+        key = tenant_object_key(
+            principal.tenant_id,
+            f"uploads/{fund.fund_code}/{batch_id}",
+            p_item.filename,
+        )
+        storage.put_bytes(
+            key,
+            p_item.content,
+            content_type=UPLOAD_CONTENT_TYPES.get(ext, "application/octet-stream"),
+        )
+        stored_files.append(
+            {
+                "filename": p_item.filename,
+                "storage_key": key,
+                "size_bytes": len(p_item.content),
+            }
+        )
+
+    # 3. Create or reuse reporting period
+    period = (
+        await session.execute(
+            select(ReportingPeriod).where(
+                ReportingPeriod.fund_id == fund.id,
+                ReportingPeriod.period_end == effective_date,
+            )
+        )
+    ).scalar_one_or_none()
+    if period is None:
+        period = ReportingPeriod(
+            tenant_id=principal.tenant_id,
+            fund_id=fund.id,
+            period_label=period_label,
+            period_start=period_start,
+            period_end=effective_date,
+            status=PeriodStatus.OPEN.value,
+        )
+        session.add(period)
+        await session.flush()
+
+    # 4. Persist extracted Style Library
+    style_lib = StyleLibrary(
+        tenant_id=principal.tenant_id,
+        name=f"{clean_fund_name} — {purpose_short} Style",
+        is_default=False,
+        tokens_json=parsed.style_tokens,
+        source_sec_filing_id=None,
+    )
+    session.add(style_lib)
+    await session.flush()
+
+    # 5. Persist extracted Financial Statements & Lines
+    created_stmt_ids: list[str] = []
+    for s_idx, ps in enumerate(parsed.statements):
+        stmt = ps.statement
+        db_stmt = Statement(
+            tenant_id=principal.tenant_id,
+            fund_id=fund.id,
+            period_id=period.id,
+            sec_filing_id=None,
+            statement_type=stmt.statement_type.value,
+            title=stmt.title,
+            subtitle=stmt.subtitle,
+            source_type=ps.source_type.value,
+            columns_json=stmt.columns,
+            display_order=s_idx,
+        )
+        session.add(db_stmt)
+        await session.flush()
+        created_stmt_ids.append(str(db_stmt.id))
+
+        for line in stmt.lines:
+            session.add(
+                StatementLine(
+                    tenant_id=principal.tenant_id,
+                    statement_id=db_stmt.id,
+                    row_order=line.row_order,
+                    row_type=line.row_type.value,
+                    indent_level=line.indent_level,
+                    label=line.label,
+                    primary_amount=line.primary_amount,
+                    values_json=line.values,
+                    source_lineage_json=line.source_lineage,
+                )
+            )
+
+    # 6. Persist extracted Notes Library
+    created_note_ids: list[str] = []
+    for n_idx, note in enumerate(parsed.notes):
+        db_note = SidewinderNote(
+            tenant_id=principal.tenant_id,
+            fund_id=fund.id,
+            sec_filing_id=None,
+            note_key=note.note_key,
+            title=note.title,
+            category=note.category,
+            display_order=n_idx,
+            body_template=note.body_template,
+            detected_monikers_json=note.detected_monikers,
+        )
+        session.add(db_note)
+        await session.flush()
+        created_note_ids.append(str(db_note.id))
+
+    # 7. Assemble Canonical Sidewinder Document IR
+    doc_type = (
+        SidewinderDocumentType.PROSPECTUS
+        if purpose_key == "OFFERING_DOC"
+        else SidewinderDocumentType.FINANCIAL_STATEMENTS
+    )
+    format_summary = " + ".join(parsed.source_formats) if parsed.source_formats else "UPLOAD"
+    doc_title = f"{purpose_title} ({format_summary})"
+    ir_payload: dict[str, Any] = {
+        "version": "1.0",
+        "source": "document_upload",
+        "sec_form": purpose_short,
+        "registration_form": regime_badge,
+        "regulatory_regime": regime_key,
+        "regulatory_regime_label": regime_label,
+        "fund_structure": clean_structure,
+        "accounting_standard": clean_accounting,
+        "document_purpose": purpose_key,
+        "source_formats": parsed.source_formats,
+        "uploaded_files": stored_files,
+        "statement_ids": created_stmt_ids,
+        "note_ids": created_note_ids,
+    }
+    doc = await _upsert_sidewinder_document(
+        session,
+        tenant_id=principal.tenant_id,
+        fund_id=fund.id,
+        period_id=period.id,
+        style_library_id=style_lib.id,
+        sec_filing_id=None,
+        title=doc_title,
+        document_type=doc_type,
+        moniker_values=parsed.monikers,
+        ir_payload=ir_payload,
+    )
+
+    await record_audit_event(
+        session,
+        tenant_id=principal.tenant_id,
+        actor_id=principal.user_id,
+        actor_role=principal.role.value,
+        action="onboarding.documents_imported",
+        target_type="sidewinder_document",
+        target_id=str(doc.id),
+        payload={
+            "fund_id": str(fund.id),
+            "fund_code": fund.fund_code,
+            "fund_name": fund.name,
+            "regulatory_regime": regime_key,
+            "fund_structure": clean_structure,
+            "document_purpose": purpose_key,
+            "accounting_standard": clean_accounting,
+            "base_currency": clean_currency,
+            "publishing_mode": publishing_mode.value,
+            "source_formats": parsed.source_formats,
+            "files": [f["filename"] for f in stored_files],
+            "statements": len(created_stmt_ids),
+            "notes": len(created_note_ids),
+        },
+    )
+
+    steps = [
+        f"Uploaded {len(payloads)} source file{'s' if len(payloads) != 1 else ''} ({format_summary})",
+        "Archived raw source files to immutable object storage",
+        f"Onboarded {clean_structure} fund '{fund.name}' ({fund.fund_code} · {regime_badge})",
+        f"Extracted {len(created_stmt_ids)} financial statement/schedule tables",
+        f"Analyzed {len(created_note_ids)} structured Notes & {len(parsed.monikers)} monikers",
+        "Compiled Style Library & Sidewinder Document IR",
+    ]
+
+    return OnboardingSummaryResponse(
+        fund_id=fund.id,
+        fund_code=fund.fund_code,
+        fund_name=fund.name,
+        lifecycle_status=fund.lifecycle_status,
+        period_id=period.id,
+        period_label=period.period_label,
+        sec_filing_id=None,
+        form_type=purpose_short,
+        filing_category=None,
+        regulatory_regime=regime_badge,
+        fund_structure=clean_structure,
+        source_formats=parsed.source_formats,
+        document_id=doc.id,
+        style_library_id=style_lib.id,
+        statement_count=len(created_stmt_ids),
+        note_count=len(created_note_ids),
+        moniker_count=len(parsed.monikers),
+        tsr_documents=[],
+        steps_completed=steps,
+    )
+

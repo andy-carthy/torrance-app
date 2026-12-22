@@ -246,7 +246,7 @@ export function SidewinderWorkspace({
             cursor: "pointer",
           }}
         >
-          Go to SEC Onboarding →
+          Go to Fund Onboarding →
         </button>
       </div>
     );

@@ -56,7 +56,7 @@ export function GlobalEntityManager({
           name: fund.name,
           type: "Master Fund",
           client: fund.client,
-          jurisdiction: fund.cik ? `SEC CIK ${fund.cik}` : "U.S. Registered",
+          jurisdiction: fund.cik ? `SEC CIK ${fund.cik}` : fund.series || "Exempt / Private",
           nav: fund.net_assets,
           fundType: fund.fundType,
           parent: "—",
@@ -144,7 +144,7 @@ export function GlobalEntityManager({
           <div>
             <div style={{ ...SANS, fontWeight: 700, fontSize: 18, color: T.textPrimary }}>Global Entity Setup</div>
             <div style={{ ...SANS, fontSize: 12, color: T.textMuted, marginTop: 2 }}>
-              Manage Registered Funds, Share Classes (TSR), RBAC, and Assignment Rules.
+              Manage Registered, Exempt Private, Offshore & Institutional Funds, Share Classes, RBAC, and Assignment Rules.
             </div>
           </div>
         </div>
@@ -162,7 +162,7 @@ export function GlobalEntityManager({
             <span style={{ position: "absolute", left: 9, top: "50%", transform: "translateY(-50%)", color: T.textMuted, fontSize: 13 }}>⌕</span>
             <input
               type="text"
-              placeholder={activeTab === "rules" ? "Search rules..." : activeTab === "entities" ? "Search funds, share classes, tickers, trusts..." : "Search users, emails, roles..."}
+              placeholder={activeTab === "rules" ? "Search rules..." : activeTab === "entities" ? "Search funds, share classes, tickers, sponsors..." : "Search users, emails, roles..."}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               style={{ ...SANS, padding: "8px 12px 8px 28px", border: `1px solid ${T.border}`, borderRadius: 6, fontSize: 12, width: 320, outline: "none" }}
@@ -174,7 +174,7 @@ export function GlobalEntityManager({
                 onClick={onOpenOnboarding}
                 style={{ ...SANS, fontSize: 12, fontWeight: 700, padding: "8px 16px", borderRadius: 6, border: "none", background: T.actionBase, color: "#fff", cursor: "pointer" }}
               >
-                + Onboard Funds (SEC EDGAR)
+                + Onboard Funds (SEC / PDF / Word / Excel)
               </button>
             )}
             {(!isRealMode || activeTab !== "entities") && (
@@ -199,14 +199,14 @@ export function GlobalEntityManager({
               <div style={{ maxWidth: 520, margin: "40px auto", background: T.cardBg, border: `1px solid ${T.border}`, borderRadius: 12, padding: "36px 28px", textAlign: "center" }}>
                 <div style={{ fontSize: 36, marginBottom: 10 }}>🏛️</div>
                 <div style={{ ...SANS, fontSize: 17, fontWeight: 700, color: T.textPrimary, marginBottom: 6 }}>
-                  No Registered Entities Yet
+                  No Funds Onboarded Yet
                 </div>
                 <div style={{ ...SANS, fontSize: 12.5, color: T.textMuted, marginBottom: 18 }}>
-                  Onboard a fund complex from SEC EDGAR to automatically populate Master Funds, CIK registrations, and Share Class TSR hierarchies.
+                  Onboard funds via SEC EDGAR live pull or upload PDF, Word, and Excel documents for Exempt Private, Offshore, Institutional, or Registered funds.
                 </div>
                 {onOpenOnboarding && (
                   <button onClick={onOpenOnboarding} style={{ ...SANS, fontSize: 12.5, fontWeight: 700, padding: "9px 18px", borderRadius: 6, border: "none", background: T.actionBase, color: "#fff", cursor: "pointer" }}>
-                    + Onboard Funds (SEC EDGAR) →
+                    + Onboard Funds →
                   </button>
                 )}
               </div>

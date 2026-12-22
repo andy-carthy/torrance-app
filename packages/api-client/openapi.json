@@ -151,6 +151,92 @@
         "title": "BatchOnboardingSummaryResponse",
         "type": "object"
       },
+      "Body_importFundDocuments": {
+        "properties": {
+          "accounting_standard": {
+            "default": "US GAAP (ASC 946)",
+            "title": "Accounting Standard",
+            "type": "string"
+          },
+          "base_currency": {
+            "default": "USD",
+            "title": "Base Currency",
+            "type": "string"
+          },
+          "client_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Name"
+          },
+          "document_purpose": {
+            "default": "ANNUAL_FINANCIALS",
+            "title": "Document Purpose",
+            "type": "string"
+          },
+          "files": {
+            "items": {
+              "contentMediaType": "application/octet-stream",
+              "format": "binary",
+              "type": "string"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "fund_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fund Code"
+          },
+          "fund_name": {
+            "title": "Fund Name",
+            "type": "string"
+          },
+          "fund_structure": {
+            "default": "Private Equity",
+            "title": "Fund Structure",
+            "type": "string"
+          },
+          "publishing_mode": {
+            "$ref": "#/components/schemas/PublishingMode",
+            "default": "FULL"
+          },
+          "regulatory_regime": {
+            "default": "EXEMPT_PRIVATE",
+            "title": "Regulatory Regime",
+            "type": "string"
+          },
+          "report_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Report Date"
+          }
+        },
+        "required": [
+          "fund_name",
+          "files"
+        ],
+        "title": "Body_importFundDocuments",
+        "type": "object"
+      },
       "Body_importSecFilingHtml": {
         "properties": {
           "accession_number": {
@@ -1147,7 +1233,14 @@
             "type": "string"
           },
           "filing_category": {
-            "$ref": "#/components/schemas/SecFilingCategory"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SecFilingCategory"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "form_type": {
             "title": "Form Type",
@@ -1165,6 +1258,17 @@
           "fund_name": {
             "title": "Fund Name",
             "type": "string"
+          },
+          "fund_structure": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fund Structure"
           },
           "lifecycle_status": {
             "title": "Lifecycle Status",
@@ -1187,10 +1291,35 @@
             "title": "Period Label",
             "type": "string"
           },
+          "regulatory_regime": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Regulatory Regime"
+          },
           "sec_filing_id": {
-            "format": "uuid",
-            "title": "Sec Filing Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sec Filing Id"
+          },
+          "source_formats": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Source Formats",
+            "type": "array"
           },
           "statement_count": {
             "title": "Statement Count",
@@ -1223,9 +1352,7 @@
           "lifecycle_status",
           "period_id",
           "period_label",
-          "sec_filing_id",
           "form_type",
-          "filing_category",
           "document_id",
           "style_library_id",
           "statement_count",
@@ -2555,6 +2682,53 @@
         "summary": "Get Health",
         "tags": [
           "health"
+        ]
+      }
+    },
+    "/api/v1/onboarding/documents/import": {
+      "post": {
+        "description": "Onboard any fund (Non-SEC / Exempt / Offshore / Institutional / Registered) from PDF, Word, and/or Excel files.",
+        "operationId": "importFundDocuments",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_importFundDocuments"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OnboardingSummaryResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Import Fund Documents",
+        "tags": [
+          "onboarding"
         ]
       }
     },
