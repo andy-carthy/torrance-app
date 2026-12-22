@@ -624,7 +624,6 @@ export default function App() {
           isRealMode={isRealMode}
           fundsLoading={realFundsLoading}
           onOpenOnboarding={isRealMode ? ()=>{ setSelectedFund(null); setView("onboarding"); } : undefined}
-          onOpenFundPublishing={(f: FundSeed, docId?: string)=>handleOpenFund(f, "publishing", docId || f.primaryDocumentId || undefined)}
           onBulkSubmitForReview={handleBulkSubmitForReview}
           dashSubView={dashSubView}
           fundState={activeFundState}
