@@ -163,6 +163,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/onboarding/batches/{job_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Bulk Onboarding Job
+         * @description Poll live progress & per-fund results for an async bulk onboarding job.
+         */
+        get: operations["getBulkOnboardingJob"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/onboarding/batches/{job_id}/retry-failed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Retry Failed Bulk Funds
+         * @description Retry only failed funds inside an existing bulk onboarding job.
+         */
+        post: operations["retryFailedBulkFunds"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/onboarding/documents/execute-batch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Execute Bulk Documents
+         * @description Launch an async batch onboarding job for 1–250 confirmed/overridden funds from a staged batch.
+         */
+        post: operations["executeBulkDocuments"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/onboarding/documents/import": {
         parameters: {
             query?: never;
@@ -174,9 +234,29 @@ export interface paths {
         put?: never;
         /**
          * Import Fund Documents
-         * @description Onboard any fund (Non-SEC / Exempt / Offshore / Institutional / Registered) from PDF, Word, and/or Excel files.
+         * @description Onboard a single fund directly from PDF, Word, and/or Excel files.
          */
         post: operations["importFundDocuments"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/onboarding/documents/inspect-batch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Inspect Bulk Documents
+         * @description Stage up to 350 files / ZIP archives, auto-pair & split multi-fund files, and auto-detect fund types.
+         */
+        post: operations["inspectBulkDocuments"];
         delete?: never;
         options?: never;
         head?: never;
@@ -536,12 +616,196 @@ export interface components {
             /** Report Date */
             report_date?: string | null;
         };
+        /** Body_inspectBulkDocuments */
+        Body_inspectBulkDocuments: {
+            /** Default Client Name */
+            default_client_name?: string | null;
+            default_publishing_mode?: components["schemas"]["PublishingMode"] | null;
+            /** Default Report Date */
+            default_report_date?: string | null;
+            /** Files */
+            files: string[];
+        };
+        /** BulkExecuteRequest */
+        BulkExecuteRequest: {
+            /** Batch Id */
+            batch_id: string;
+            /** Funds */
+            funds: components["schemas"]["ConfirmedBulkFundRequest"][];
+        };
+        /** BulkInspectResponse */
+        BulkInspectResponse: {
+            /** Batch Id */
+            batch_id: string;
+            /** Funds */
+            funds?: components["schemas"]["DetectedBulkFundItem"][];
+            /** Needs Review Count */
+            needs_review_count: number;
+            /** Total Files Received */
+            total_files_received: number;
+            /** Total Funds Detected */
+            total_funds_detected: number;
+            /** Warnings */
+            warnings?: string[];
+        };
+        /** BulkJobItemStatus */
+        BulkJobItemStatus: {
+            /** Error */
+            error?: string | null;
+            /** Fund Name */
+            fund_name: string;
+            /** Fund Structure */
+            fund_structure: string;
+            /** Item Id */
+            item_id: string;
+            /** Regulatory Regime */
+            regulatory_regime: string;
+            result?: components["schemas"]["OnboardingSummaryResponse"] | null;
+            /** Status */
+            status: string;
+        };
+        /** BulkJobStatusResponse */
+        BulkJobStatusResponse: {
+            /** Batch Id */
+            batch_id: string;
+            /** Completed Funds */
+            completed_funds: number;
+            /** Failed Funds */
+            failed_funds: number;
+            /** Finished At */
+            finished_at?: string | null;
+            /** Items */
+            items?: components["schemas"]["BulkJobItemStatus"][];
+            /** Job Id */
+            job_id: string;
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /** Status */
+            status: string;
+            /** Total Funds */
+            total_funds: number;
+            /** Total Notes */
+            total_notes: number;
+            /** Total Statements */
+            total_statements: number;
+        };
         /** ChangePasswordRequest */
         ChangePasswordRequest: {
             /** Current Password */
             current_password: string;
             /** New Password */
             new_password: string;
+        };
+        /** ConfirmedBulkFundRequest */
+        ConfirmedBulkFundRequest: {
+            /**
+             * Accounting Standard
+             * @default US GAAP (ASC 946)
+             */
+            accounting_standard: string;
+            /**
+             * Base Currency
+             * @default USD
+             */
+            base_currency: string;
+            /** Client Name */
+            client_name?: string | null;
+            /**
+             * Document Purpose
+             * @default ANNUAL_FINANCIALS
+             */
+            document_purpose: string;
+            /** Files */
+            files: components["schemas"]["ConfirmedFileSliceRequest"][];
+            /** Fund Code */
+            fund_code?: string | null;
+            /** Fund Name */
+            fund_name: string;
+            /**
+             * Fund Structure
+             * @default Private Equity
+             */
+            fund_structure: string;
+            /** Item Id */
+            item_id: string;
+            /** @default FULL */
+            publishing_mode: components["schemas"]["PublishingMode"];
+            /**
+             * Regulatory Regime
+             * @default EXEMPT_PRIVATE
+             */
+            regulatory_regime: string;
+            /** Report Date */
+            report_date?: string | null;
+        };
+        /** ConfirmedFileSliceRequest */
+        ConfirmedFileSliceRequest: {
+            /** File Id */
+            file_id: string;
+            /** Page Range */
+            page_range?: number[] | null;
+            /** Sheet Names */
+            sheet_names?: string[] | null;
+        };
+        /** DetectedBulkFundItem */
+        DetectedBulkFundItem: {
+            /** Accounting Standard */
+            accounting_standard: string;
+            /** Base Currency */
+            base_currency: string;
+            /** Client Name */
+            client_name: string;
+            /** Confidence */
+            confidence: number;
+            /** Document Purpose */
+            document_purpose: string;
+            /**
+             * Estimated Notes
+             * @default 0
+             */
+            estimated_notes: number;
+            /**
+             * Estimated Statements
+             * @default 0
+             */
+            estimated_statements: number;
+            /** Evidence */
+            evidence?: string[];
+            /** Files */
+            files?: components["schemas"]["DetectedFileSliceItem"][];
+            /** Fund Name */
+            fund_name: string;
+            /** Fund Structure */
+            fund_structure: string;
+            /** Item Id */
+            item_id: string;
+            /** Needs Review */
+            needs_review: boolean;
+            publishing_mode: components["schemas"]["PublishingMode"];
+            /** Regulatory Regime */
+            regulatory_regime: string;
+            /** Report Date */
+            report_date?: string | null;
+            /** Source Formats */
+            source_formats?: string[];
+        };
+        /** DetectedFileSliceItem */
+        DetectedFileSliceItem: {
+            /** File Id */
+            file_id: string;
+            /** Filename */
+            filename: string;
+            /** Format Label */
+            format_label: string;
+            /** Page Range */
+            page_range?: number[] | null;
+            /** Sheet Names */
+            sheet_names?: string[] | null;
+            /** Size Bytes */
+            size_bytes: number;
         };
         /** DiscoveredFundItem */
         DiscoveredFundItem: {
@@ -1608,6 +1872,101 @@ export interface operations {
             };
         };
     };
+    getBulkOnboardingJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BulkJobStatusResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    retryFailedBulkFunds: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BulkJobStatusResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    executeBulkDocuments: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BulkExecuteRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BulkJobStatusResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     importFundDocuments: {
         parameters: {
             query?: never;
@@ -1628,6 +1987,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OnboardingSummaryResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    inspectBulkDocuments: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_inspectBulkDocuments"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BulkInspectResponse"];
                 };
             };
             /** @description Validation Error */

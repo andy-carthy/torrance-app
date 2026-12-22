@@ -772,3 +772,293 @@ async def test_non_sec_pdf_offshore_and_invalid_extension_rejected(api_client: A
     assert ws["moniker_values"]["MANAGEMENT_FEE_RATE"] == "2.0%"
     assert ws["moniker_values"]["PERFORMANCE_FEE_RATE"] == "20.0%"
 
+
+def _build_multi_fund_excel() -> bytes:
+    import io
+
+    import openpyxl
+
+    wb = openpyxl.Workbook()
+    ws1 = wb.active
+    assert ws1 is not None
+    ws1.title = "Alpha Buyout LP - SOA"
+    ws1.append(["Line Item", "December 31, 2025"])
+    ws1.append(["Portfolio companies, at fair value", 210000000])
+    ws1.append(["Total Assets", 215000000])
+    ws1.append(["Total Liabilities", 5000000])
+    ws1.append(["Partners' Capital", 210000000])
+
+    ws2 = wb.create_sheet("Alpha Buyout LP - SOO")
+    ws2.append(["Line Item", "Year Ended Dec 31, 2025"])
+    ws2.append(["Investment income", 12000000])
+    ws2.append(["Total Expenses", 3000000])
+    ws2.append(["Net Investment Income", 9000000])
+
+    ws3 = wb.create_sheet("Beta Venture LP - SOA")
+    ws3.append(["Line Item", "December 31, 2025"])
+    ws3.append(["Early stage Series A preferred stock", 88000000])
+    ws3.append(["Total Assets", 90000000])
+    ws3.append(["Total Liabilities", 1000000])
+    ws3.append(["Partners' Capital", 89000000])
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def _build_cit_docx() -> bytes:
+    import io
+
+    from docx import Document as DocxDocument
+
+    doc = DocxDocument()
+    doc.add_heading("Meridian Core Bond Collective Investment Trust", level=1)
+    doc.add_paragraph(
+        "Meridian Core Bond Collective Investment Trust is an ERISA Group Trust "
+        "maintained for qualified retirement plans for the period ended December 31, 2025."
+    )
+    tbl = doc.add_table(rows=4, cols=2)
+    tbl.rows[0].cells[0].text = "Line Item"
+    tbl.rows[0].cells[1].text = "December 31, 2025"
+    tbl.rows[1].cells[0].text = "Total Assets"
+    tbl.rows[1].cells[1].text = "$410,000,000"
+    tbl.rows[2].cells[0].text = "Total Liabilities"
+    tbl.rows[2].cells[1].text = "$2,000,000"
+    tbl.rows[3].cells[0].text = "Net Assets"
+    tbl.rows[3].cells[1].text = "$408,000,000"
+    buf = io.BytesIO()
+    doc.save(buf)
+    return buf.getvalue()
+
+
+async def test_bulk_wizard_auto_detect_pairing_zip_override_and_async_execution(
+    api_client: AsyncClient,
+) -> None:
+    """Verify ZIP pairing, multi-fund Excel split, auto-detection, user override, async batch job, and RLS."""
+    import asyncio
+    import io
+    import zipfile
+
+    suffix = uuid4().hex[:8]
+    email_a = f"bulk-a-{suffix}@torrance.com"
+    email_b = f"bulk-b-{suffix}@torrance.com"
+    await create_tenant_and_user(slug_prefix=f"ba-{suffix}", email=email_a, role=UserRole.ADMIN)
+    await create_tenant_and_user(slug_prefix=f"bb-{suffix}", email=email_b, role=UserRole.ADMIN)
+
+    token_a = (
+        await api_client.post(
+            "/api/v1/auth/login", json={"email": email_a, "password": "test-password-123"}
+        )
+    ).json()["access_token"]
+    token_b = (
+        await api_client.post(
+            "/api/v1/auth/login", json={"email": email_b, "password": "test-password-123"}
+        )
+    ).json()["access_token"]
+    headers_a = {"Authorization": f"Bearer {token_a}"}
+    headers_b = {"Authorization": f"Bearer {token_b}"}
+
+    # Build a ZIP archive with 3 fund folders (including an Excel + Word pair)
+    zip_buf = io.BytesIO()
+    with zipfile.ZipFile(zip_buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("Apex_Direct_Lending/statements.xlsx", _build_sample_private_credit_xlsx())
+        zf.writestr("Apex_Direct_Lending/notes.docx", _build_sample_private_credit_docx())
+        zf.writestr("Horizon_Cayman/horizon_ifrs.pdf", _build_sample_offshore_pdf())
+        zf.writestr("Meridian_CIT/meridian_cit.docx", _build_cit_docx())
+
+    # Inspect ZIP + multi-fund Excel workbook in one request
+    inspect_resp = await api_client.post(
+        "/api/v1/onboarding/documents/inspect-batch",
+        headers=headers_a,
+        data={
+            "default_client_name": "Torrance Multi-Asset Complex",
+            "default_report_date": "2025-12-31",
+        },
+        files=[
+            ("files", ("fund_complex.zip", zip_buf.getvalue(), "application/zip")),
+            (
+                "files",
+                (
+                    "combined_pe_vc.xlsx",
+                    _build_multi_fund_excel(),
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                ),
+            ),
+        ],
+    )
+    assert inspect_resp.status_code == 200, inspect_resp.text
+    inspected = inspect_resp.json()
+    assert inspected["total_files_received"] == 5
+    # 3 ZIP folders + 2 split funds from combined_pe_vc.xlsx = 5 detected funds
+    assert inspected["total_funds_detected"] == 5
+
+    by_name = {f["fund_name"]: f for f in inspected["funds"]}
+    apex = next(f for f in inspected["funds"] if "Apex Direct Lending" in f["fund_name"])
+    assert apex["regulatory_regime"] == "EXEMPT_PRIVATE"
+    assert apex["fund_structure"] == "Private Credit"
+    assert sorted(apex["source_formats"]) == ["EXCEL", "WORD"]
+    assert len(apex["files"]) == 2
+
+    horizon = next(f for f in inspected["funds"] if "Horizon" in f["fund_name"])
+    assert horizon["regulatory_regime"] == "NON_US_OFFSHORE"
+    assert horizon["accounting_standard"] == "IFRS"
+    assert horizon["base_currency"] == "EUR"
+
+    meridian = next(f for f in inspected["funds"] if "Meridian" in f["fund_name"])
+    assert meridian["regulatory_regime"] == "NON_SEC_INSTITUTIONAL"
+    assert meridian["fund_structure"] == "Collective Investment Trust (CIT)"
+
+    alpha_split = next(f for f in inspected["funds"] if "Alpha Buyout" in f["fund_name"])
+    beta_split = next(f for f in inspected["funds"] if "Beta Venture" in f["fund_name"])
+    assert alpha_split["files"][0]["sheet_names"] == ["Alpha Buyout LP - SOA", "Alpha Buyout LP - SOO"]
+    assert beta_split["files"][0]["sheet_names"] == ["Beta Venture LP - SOA"]
+    assert len(by_name) == 5
+
+    # User confirms 4 funds and overrides Beta Venture's structure & custom fund_code
+    confirmed_payload = []
+    for f in [apex, horizon, alpha_split, beta_split]:
+        entry = {
+            "item_id": f["item_id"],
+            "fund_name": f["fund_name"],
+            "client_name": f["client_name"],
+            "fund_code": "VC-BETA-01" if f["item_id"] == beta_split["item_id"] else None,
+            "regulatory_regime": f["regulatory_regime"],
+            "fund_structure": "Venture Capital"
+            if f["item_id"] == beta_split["item_id"]
+            else f["fund_structure"],
+            "document_purpose": f["document_purpose"],
+            "accounting_standard": f["accounting_standard"],
+            "base_currency": f["base_currency"],
+            "publishing_mode": f["publishing_mode"],
+            "report_date": f["report_date"] or "2025-12-31",
+            "files": [
+                {
+                    "file_id": fs["file_id"],
+                    "sheet_names": fs["sheet_names"],
+                    "page_range": fs["page_range"],
+                }
+                for fs in f["files"]
+            ],
+        }
+        confirmed_payload.append(entry)
+
+    exec_resp = await api_client.post(
+        "/api/v1/onboarding/documents/execute-batch",
+        headers=headers_a,
+        json={"batch_id": inspected["batch_id"], "funds": confirmed_payload},
+    )
+    assert exec_resp.status_code == 202, exec_resp.text
+    job_id = exec_resp.json()["job_id"]
+
+    # Cross-tenant job status access blocked cleanly
+    assert (
+        await api_client.get(f"/api/v1/onboarding/batches/{job_id}", headers=headers_b)
+    ).status_code == 404
+
+    # Poll until async batch completes
+    job_data = exec_resp.json()
+    for _ in range(80):
+        poll = await api_client.get(f"/api/v1/onboarding/batches/{job_id}", headers=headers_a)
+        assert poll.status_code == 200
+        job_data = poll.json()
+        if job_data["status"] != "RUNNING":
+            break
+        await asyncio.sleep(0.05)
+
+    assert job_data["status"] == "COMPLETED", job_data
+    assert job_data["completed_funds"] == 4
+    assert job_data["failed_funds"] == 0
+
+    funds_resp = (await api_client.get("/api/v1/funds", headers=headers_a)).json()
+    assert len(funds_resp) == 4
+    beta_db = next(f for f in funds_resp if f["fund_code"] == "VC-BETA-01")
+    assert beta_db["fund_type"] == "Venture Capital"
+    assert beta_db["statement_count"] == 1
+
+
+async def test_bulk_wizard_concurrent_20_fund_zip_batch(api_client: AsyncClient) -> None:
+    """Stress-test bulk wizard with a 20-fund ZIP archive executed concurrently."""
+    import asyncio
+    import io
+    import zipfile
+
+    import openpyxl
+
+    suffix = uuid4().hex[:8]
+    email = f"bulk20-{suffix}@torrance.com"
+    await create_tenant_and_user(slug_prefix=f"b20-{suffix}", email=email, role=UserRole.ADMIN)
+    token = (
+        await api_client.post(
+            "/api/v1/auth/login", json={"email": email, "password": "test-password-123"}
+        )
+    ).json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+
+    zip_buf = io.BytesIO()
+    with zipfile.ZipFile(zip_buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for i in range(1, 21):
+            wb = openpyxl.Workbook()
+            ws = wb.active
+            assert ws is not None
+            ws.title = "Statement of Assets"
+            ws.append([f"Overlook Private Strategy Fund {i} LP"])
+            ws.append(["Line Item", "December 31, 2025"])
+            ws.append(["Investments at fair value", 50000000 + i * 1000000])
+            ws.append(["Total Assets", 52000000 + i * 1000000])
+            ws.append(["Total Liabilities", 1000000])
+            ws.append(["Partners' Capital", 51000000 + i * 1000000])
+            xbuf = io.BytesIO()
+            wb.save(xbuf)
+            zf.writestr(f"Fund_{i:02d}/fund_{i:02d}_statements.xlsx", xbuf.getvalue())
+
+    inspect_resp = await api_client.post(
+        "/api/v1/onboarding/documents/inspect-batch",
+        headers=headers,
+        data={"default_client_name": "Overlook Institutional Platform"},
+        files=[("files", ("twenty_funds.zip", zip_buf.getvalue(), "application/zip"))],
+    )
+    assert inspect_resp.status_code == 200, inspect_resp.text
+    inspected = inspect_resp.json()
+    assert inspected["total_funds_detected"] == 20
+
+    exec_resp = await api_client.post(
+        "/api/v1/onboarding/documents/execute-batch",
+        headers=headers,
+        json={
+            "batch_id": inspected["batch_id"],
+            "funds": [
+                {
+                    "item_id": f["item_id"],
+                    "fund_name": f["fund_name"],
+                    "client_name": f["client_name"],
+                    "regulatory_regime": f["regulatory_regime"],
+                    "fund_structure": f["fund_structure"],
+                    "document_purpose": f["document_purpose"],
+                    "accounting_standard": f["accounting_standard"],
+                    "base_currency": f["base_currency"],
+                    "publishing_mode": f["publishing_mode"],
+                    "report_date": "2025-12-31",
+                    "files": [{"file_id": fs["file_id"]} for fs in f["files"]],
+                }
+                for f in inspected["funds"]
+            ],
+        },
+    )
+    assert exec_resp.status_code == 202, exec_resp.text
+    job_id = exec_resp.json()["job_id"]
+
+    job_data = exec_resp.json()
+    for _ in range(120):
+        poll = await api_client.get(f"/api/v1/onboarding/batches/{job_id}", headers=headers)
+        assert poll.status_code == 200
+        job_data = poll.json()
+        if job_data["status"] != "RUNNING":
+            break
+        await asyncio.sleep(0.05)
+
+    assert job_data["status"] == "COMPLETED", job_data
+    assert job_data["completed_funds"] == 20
+    assert job_data["failed_funds"] == 0
+    assert len((await api_client.get("/api/v1/funds", headers=headers)).json()) == 20
+
+

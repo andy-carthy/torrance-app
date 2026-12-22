@@ -298,6 +298,251 @@
         "title": "Body_importSecFilingHtml",
         "type": "object"
       },
+      "Body_inspectBulkDocuments": {
+        "properties": {
+          "default_client_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Client Name"
+          },
+          "default_publishing_mode": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PublishingMode"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "default_report_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Report Date"
+          },
+          "files": {
+            "items": {
+              "contentMediaType": "application/octet-stream",
+              "format": "binary",
+              "type": "string"
+            },
+            "title": "Files",
+            "type": "array"
+          }
+        },
+        "required": [
+          "files"
+        ],
+        "title": "Body_inspectBulkDocuments",
+        "type": "object"
+      },
+      "BulkExecuteRequest": {
+        "properties": {
+          "batch_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Batch Id",
+            "type": "string"
+          },
+          "funds": {
+            "items": {
+              "$ref": "#/components/schemas/ConfirmedBulkFundRequest"
+            },
+            "maxItems": 250,
+            "minItems": 1,
+            "title": "Funds",
+            "type": "array"
+          }
+        },
+        "required": [
+          "batch_id",
+          "funds"
+        ],
+        "title": "BulkExecuteRequest",
+        "type": "object"
+      },
+      "BulkInspectResponse": {
+        "properties": {
+          "batch_id": {
+            "title": "Batch Id",
+            "type": "string"
+          },
+          "funds": {
+            "items": {
+              "$ref": "#/components/schemas/DetectedBulkFundItem"
+            },
+            "title": "Funds",
+            "type": "array"
+          },
+          "needs_review_count": {
+            "title": "Needs Review Count",
+            "type": "integer"
+          },
+          "total_files_received": {
+            "title": "Total Files Received",
+            "type": "integer"
+          },
+          "total_funds_detected": {
+            "title": "Total Funds Detected",
+            "type": "integer"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "batch_id",
+          "total_files_received",
+          "total_funds_detected",
+          "needs_review_count"
+        ],
+        "title": "BulkInspectResponse",
+        "type": "object"
+      },
+      "BulkJobItemStatus": {
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "fund_name": {
+            "title": "Fund Name",
+            "type": "string"
+          },
+          "fund_structure": {
+            "title": "Fund Structure",
+            "type": "string"
+          },
+          "item_id": {
+            "title": "Item Id",
+            "type": "string"
+          },
+          "regulatory_regime": {
+            "title": "Regulatory Regime",
+            "type": "string"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OnboardingSummaryResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "item_id",
+          "fund_name",
+          "fund_structure",
+          "regulatory_regime",
+          "status"
+        ],
+        "title": "BulkJobItemStatus",
+        "type": "object"
+      },
+      "BulkJobStatusResponse": {
+        "properties": {
+          "batch_id": {
+            "title": "Batch Id",
+            "type": "string"
+          },
+          "completed_funds": {
+            "title": "Completed Funds",
+            "type": "integer"
+          },
+          "failed_funds": {
+            "title": "Failed Funds",
+            "type": "integer"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/BulkJobItemStatus"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "started_at": {
+            "format": "date-time",
+            "title": "Started At",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "total_funds": {
+            "title": "Total Funds",
+            "type": "integer"
+          },
+          "total_notes": {
+            "title": "Total Notes",
+            "type": "integer"
+          },
+          "total_statements": {
+            "title": "Total Statements",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "job_id",
+          "batch_id",
+          "status",
+          "total_funds",
+          "completed_funds",
+          "failed_funds",
+          "total_statements",
+          "total_notes",
+          "started_at"
+        ],
+        "title": "BulkJobStatusResponse",
+        "type": "object"
+      },
       "ChangePasswordRequest": {
         "properties": {
           "current_password": {
@@ -316,6 +561,306 @@
           "new_password"
         ],
         "title": "ChangePasswordRequest",
+        "type": "object"
+      },
+      "ConfirmedBulkFundRequest": {
+        "properties": {
+          "accounting_standard": {
+            "default": "US GAAP (ASC 946)",
+            "title": "Accounting Standard",
+            "type": "string"
+          },
+          "base_currency": {
+            "default": "USD",
+            "title": "Base Currency",
+            "type": "string"
+          },
+          "client_name": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Name"
+          },
+          "document_purpose": {
+            "default": "ANNUAL_FINANCIALS",
+            "title": "Document Purpose",
+            "type": "string"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/ConfirmedFileSliceRequest"
+            },
+            "minItems": 1,
+            "title": "Files",
+            "type": "array"
+          },
+          "fund_code": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fund Code"
+          },
+          "fund_name": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Fund Name",
+            "type": "string"
+          },
+          "fund_structure": {
+            "default": "Private Equity",
+            "title": "Fund Structure",
+            "type": "string"
+          },
+          "item_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Item Id",
+            "type": "string"
+          },
+          "publishing_mode": {
+            "$ref": "#/components/schemas/PublishingMode",
+            "default": "FULL"
+          },
+          "regulatory_regime": {
+            "default": "EXEMPT_PRIVATE",
+            "title": "Regulatory Regime",
+            "type": "string"
+          },
+          "report_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Report Date"
+          }
+        },
+        "required": [
+          "item_id",
+          "fund_name",
+          "files"
+        ],
+        "title": "ConfirmedBulkFundRequest",
+        "type": "object"
+      },
+      "ConfirmedFileSliceRequest": {
+        "properties": {
+          "file_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "File Id",
+            "type": "string"
+          },
+          "page_range": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Range"
+          },
+          "sheet_names": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sheet Names"
+          }
+        },
+        "required": [
+          "file_id"
+        ],
+        "title": "ConfirmedFileSliceRequest",
+        "type": "object"
+      },
+      "DetectedBulkFundItem": {
+        "properties": {
+          "accounting_standard": {
+            "title": "Accounting Standard",
+            "type": "string"
+          },
+          "base_currency": {
+            "title": "Base Currency",
+            "type": "string"
+          },
+          "client_name": {
+            "title": "Client Name",
+            "type": "string"
+          },
+          "confidence": {
+            "title": "Confidence",
+            "type": "number"
+          },
+          "document_purpose": {
+            "title": "Document Purpose",
+            "type": "string"
+          },
+          "estimated_notes": {
+            "default": 0,
+            "title": "Estimated Notes",
+            "type": "integer"
+          },
+          "estimated_statements": {
+            "default": 0,
+            "title": "Estimated Statements",
+            "type": "integer"
+          },
+          "evidence": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Evidence",
+            "type": "array"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/DetectedFileSliceItem"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "fund_name": {
+            "title": "Fund Name",
+            "type": "string"
+          },
+          "fund_structure": {
+            "title": "Fund Structure",
+            "type": "string"
+          },
+          "item_id": {
+            "title": "Item Id",
+            "type": "string"
+          },
+          "needs_review": {
+            "title": "Needs Review",
+            "type": "boolean"
+          },
+          "publishing_mode": {
+            "$ref": "#/components/schemas/PublishingMode"
+          },
+          "regulatory_regime": {
+            "title": "Regulatory Regime",
+            "type": "string"
+          },
+          "report_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Report Date"
+          },
+          "source_formats": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Source Formats",
+            "type": "array"
+          }
+        },
+        "required": [
+          "item_id",
+          "fund_name",
+          "client_name",
+          "regulatory_regime",
+          "fund_structure",
+          "document_purpose",
+          "accounting_standard",
+          "base_currency",
+          "publishing_mode",
+          "confidence",
+          "needs_review"
+        ],
+        "title": "DetectedBulkFundItem",
+        "type": "object"
+      },
+      "DetectedFileSliceItem": {
+        "properties": {
+          "file_id": {
+            "title": "File Id",
+            "type": "string"
+          },
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          },
+          "format_label": {
+            "title": "Format Label",
+            "type": "string"
+          },
+          "page_range": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Range"
+          },
+          "sheet_names": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sheet Names"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "file_id",
+          "filename",
+          "format_label",
+          "size_bytes"
+        ],
+        "title": "DetectedFileSliceItem",
         "type": "object"
       },
       "DiscoveredFundItem": {
@@ -2685,9 +3230,152 @@
         ]
       }
     },
+    "/api/v1/onboarding/batches/{job_id}": {
+      "get": {
+        "description": "Poll live progress & per-fund results for an async bulk onboarding job.",
+        "operationId": "getBulkOnboardingJob",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkJobStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Bulk Onboarding Job",
+        "tags": [
+          "onboarding"
+        ]
+      }
+    },
+    "/api/v1/onboarding/batches/{job_id}/retry-failed": {
+      "post": {
+        "description": "Retry only failed funds inside an existing bulk onboarding job.",
+        "operationId": "retryFailedBulkFunds",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkJobStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Retry Failed Bulk Funds",
+        "tags": [
+          "onboarding"
+        ]
+      }
+    },
+    "/api/v1/onboarding/documents/execute-batch": {
+      "post": {
+        "description": "Launch an async batch onboarding job for 1\u2013250 confirmed/overridden funds from a staged batch.",
+        "operationId": "executeBulkDocuments",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BulkExecuteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkJobStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Execute Bulk Documents",
+        "tags": [
+          "onboarding"
+        ]
+      }
+    },
     "/api/v1/onboarding/documents/import": {
       "post": {
-        "description": "Onboard any fund (Non-SEC / Exempt / Offshore / Institutional / Registered) from PDF, Word, and/or Excel files.",
+        "description": "Onboard a single fund directly from PDF, Word, and/or Excel files.",
         "operationId": "importFundDocuments",
         "requestBody": {
           "content": {
@@ -2727,6 +3415,53 @@
           }
         ],
         "summary": "Import Fund Documents",
+        "tags": [
+          "onboarding"
+        ]
+      }
+    },
+    "/api/v1/onboarding/documents/inspect-batch": {
+      "post": {
+        "description": "Stage up to 350 files / ZIP archives, auto-pair & split multi-fund files, and auto-detect fund types.",
+        "operationId": "inspectBulkDocuments",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_inspectBulkDocuments"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkInspectResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Inspect Bulk Documents",
         "tags": [
           "onboarding"
         ]

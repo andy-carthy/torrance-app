@@ -54,6 +54,8 @@ CURRENCY_SYMBOLS = {
 class UploadedFilePayload:
     filename: str
     content: bytes
+    sheet_names: list[str] | None = None
+    page_range: tuple[int, int] | None = None
 
 
 @dataclass
@@ -363,7 +365,9 @@ def _format_excel_cell(cell: openpyxl.cell.cell.Cell) -> str:
 
 
 def _parse_excel_bytes(
-    filename: str, raw_bytes: bytes
+    filename: str,
+    raw_bytes: bytes,
+    allowed_sheets: set[str] | None = None,
 ) -> tuple[list[ParsedUploadStatement], list[ExtractedNote], dict[str, Any]]:
     wb = openpyxl.load_workbook(io.BytesIO(raw_bytes), data_only=True)
     statements: list[ParsedUploadStatement] = []
@@ -371,6 +375,8 @@ def _parse_excel_bytes(
     style_hints: dict[str, Any] = {}
 
     for sheet_name in wb.sheetnames:
+        if allowed_sheets is not None and sheet_name not in allowed_sheets:
+            continue
         ws = wb[sheet_name]
         if ws.sheet_state != "visible":
             continue
@@ -624,7 +630,9 @@ def _parse_docx_bytes(
 
 
 def _parse_pdf_bytes(
-    filename: str, raw_bytes: bytes
+    filename: str,
+    raw_bytes: bytes,
+    page_range: tuple[int, int] | None = None,
 ) -> tuple[list[ParsedUploadStatement], list[ExtractedNote], dict[str, Any]]:
     statements: list[ParsedUploadStatement] = []
     paragraphs: list[tuple[str, bool]] = []
@@ -632,7 +640,10 @@ def _parse_pdf_bytes(
 
     with pdfplumber.open(io.BytesIO(raw_bytes)) as pdf:
         last_heading = Path(filename).stem
-        for page_idx, page in enumerate(pdf.pages[:60], start=1):
+        start_pg = max(1, page_range[0]) if page_range else 1
+        end_pg = min(len(pdf.pages), page_range[1]) if page_range else min(len(pdf.pages), 60)
+        for page_idx in range(start_pg, end_pg + 1):
+            page = pdf.pages[page_idx - 1]
             # Extract font cues on first few pages
             if page_idx <= 3 and "font_family" not in style_hints and page.chars:
                 font_names = " ".join(
@@ -767,7 +778,8 @@ def parse_uploaded_documents(
         ext = Path(f.filename).suffix.lower()
         if ext in (".xlsx", ".xlsm"):
             source_formats.append("EXCEL")
-            stmts, notes, hints = _parse_excel_bytes(f.filename, f.content)
+            allowed = set(f.sheet_names) if f.sheet_names else None
+            stmts, notes, hints = _parse_excel_bytes(f.filename, f.content, allowed_sheets=allowed)
             excel_stmts.extend(stmts)
             all_notes.extend(notes)
             merged_style.update(hints)
@@ -779,7 +791,7 @@ def parse_uploaded_documents(
             merged_style.update(hints)
         elif ext == ".pdf":
             source_formats.append("PDF")
-            stmts, notes, hints = _parse_pdf_bytes(f.filename, f.content)
+            stmts, notes, hints = _parse_pdf_bytes(f.filename, f.content, page_range=f.page_range)
             doc_stmts.extend(stmts)
             all_notes.extend(notes)
             merged_style.update(hints)

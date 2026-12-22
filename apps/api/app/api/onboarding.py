@@ -8,9 +8,11 @@ Supports:
     full Notes & Moniker analysis per fund and building per-class Sidewinder TSRs for N-1A filers
 """
 
+import asyncio
+import json
 import re
 from collections import OrderedDict
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -24,9 +26,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.audit import record_audit_event
 from app.core.auth import AuthenticatedPrincipal, get_current_principal, require_roles
-from app.core.database import get_db_session
+from app.core.database import get_db_session, session_scope, set_tenant_rls_context
 from app.core.decimal import quantize_money
 from app.core.storage import StorageAdapter, get_storage_adapter, tenant_object_key
+from app.engines.bulk_classifier import inspect_uploaded_batch
 from app.engines.document_parser import (
     SUPPORTED_UPLOAD_EXTENSIONS,
     UploadedFilePayload,
@@ -1121,50 +1124,36 @@ async def import_sec_filing_html(
     )
 
 
-@router.post(
-    "/documents/import",
-    response_model=OnboardingSummaryResponse,
-    status_code=status.HTTP_201_CREATED,
-    operation_id="importFundDocuments",
-)
-async def import_fund_documents(
-    fund_name: str = Form(...),
-    client_name: str | None = Form(default=None),
-    fund_code: str | None = Form(default=None),
-    regulatory_regime: str = Form("EXEMPT_PRIVATE"),
-    fund_structure: str = Form("Private Equity"),
-    document_purpose: str = Form("ANNUAL_FINANCIALS"),
-    accounting_standard: str = Form("US GAAP (ASC 946)"),
-    base_currency: str = Form("USD"),
-    publishing_mode: PublishingMode = Form(PublishingMode.FULL),
-    report_date: date | None = Form(default=None),
-    files: list[UploadFile] = File(...),
-    principal: AuthenticatedPrincipal = Depends(
-        require_roles(UserRole.ADMIN, UserRole.CONTROLLER, UserRole.PREPARER)
-    ),
-    session: AsyncSession = Depends(get_db_session),
-    storage: StorageAdapter = Depends(get_storage_adapter),
+async def _persist_uploaded_fund_bundle(
+    *,
+    session: AsyncSession,
+    storage: StorageAdapter,
+    principal: AuthenticatedPrincipal,
+    fund_name: str,
+    client_name: str | None,
+    fund_code: str | None,
+    regulatory_regime: str,
+    fund_structure: str,
+    document_purpose: str,
+    accounting_standard: str,
+    base_currency: str,
+    publishing_mode: PublishingMode,
+    report_date: date | None,
+    payloads: list[UploadedFilePayload],
+    archive_files: bool = True,
+    prestored_files: list[dict[str, Any]] | None = None,
 ) -> OnboardingSummaryResponse:
-    """Onboard any fund (Non-SEC / Exempt / Offshore / Institutional / Registered) from PDF, Word, and/or Excel files."""
+    """Shared persistence pipeline for single-fund and bulk 100+ fund uploaded document onboarding."""
     clean_fund_name = fund_name.strip()
     if not clean_fund_name:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="Fund legal name is required.",
-        )
+        raise ValueError("Fund legal name is required.")
 
     clean_currency = base_currency.strip().upper()
     if len(clean_currency) != 3 or not clean_currency.isalpha():
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="Base currency must be a 3-letter ISO currency code (e.g. USD, EUR, GBP).",
-        )
+        raise ValueError("Base currency must be a 3-letter ISO currency code (e.g. USD, EUR, GBP).")
 
-    if not files:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="Upload at least one PDF (.pdf), Word (.docx), or Excel (.xlsx/.xlsm) file.",
-        )
+    if not payloads:
+        raise ValueError("At least one source file is required.")
 
     regime_key = regulatory_regime.strip().upper()
     regime_label, regime_badge, code_prefix = REGULATORY_REGIME_META.get(
@@ -1180,46 +1169,21 @@ async def import_fund_documents(
     clean_sponsor = (client_name or "").strip() or clean_fund_name
     clean_accounting = accounting_standard.strip() or "US GAAP (ASC 946)"
 
-    payloads: list[UploadedFilePayload] = []
-    for upload in files:
-        raw_name = Path(upload.filename or "").name
-        ext = Path(raw_name).suffix.lower()
-        if ext not in SUPPORTED_UPLOAD_EXTENSIONS:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail=(
-                    f"Unsupported file '{raw_name or 'unnamed'}'. "
-                    "Supported formats: PDF (.pdf), Word (.docx), and Excel (.xlsx, .xlsm)."
-                ),
-            )
-        raw_bytes = await upload.read()
-        if not raw_bytes:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Uploaded file '{raw_name}' is empty.",
-            )
-        payloads.append(UploadedFilePayload(filename=raw_name, content=raw_bytes))
-
     effective_date = report_date or date.today()
     period_label = effective_date.strftime("%B %d, %Y")
     period_start = date(effective_date.year, 1, 1)
 
-    try:
-        parsed = parse_uploaded_documents(
-            payloads,
-            fund_name=clean_fund_name,
-            client_name=clean_sponsor,
-            period_label=period_label,
-            fund_structure=clean_structure,
-            regulatory_regime=regime_label,
-            accounting_standard=clean_accounting,
-            base_currency=clean_currency,
-        )
-    except Exception as exc:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=f"Unable to parse uploaded document(s): {exc}",
-        ) from exc
+    parsed = await asyncio.to_thread(
+        parse_uploaded_documents,
+        payloads,
+        fund_name=clean_fund_name,
+        client_name=clean_sponsor,
+        period_label=period_label,
+        fund_structure=clean_structure,
+        regulatory_regime=regime_label,
+        accounting_standard=clean_accounting,
+        base_currency=clean_currency,
+    )
 
     # 1. Create or reuse ref.funds anchor (no SEC CIK required)
     resolved_code = _build_upload_fund_code(code_prefix, clean_fund_name, fund_code)
@@ -1251,28 +1215,29 @@ async def import_fund_documents(
         if parsed.detected_net_assets and parsed.detected_net_assets > Decimal("0"):
             fund.net_assets = quantize_money(parsed.detected_net_assets)
 
-    # 2. Archive immutable uploaded source files in object storage
-    batch_id = uuid4().hex[:10]
-    stored_files: list[dict[str, Any]] = []
-    for p_item in payloads:
-        ext = Path(p_item.filename).suffix.lower()
-        key = tenant_object_key(
-            principal.tenant_id,
-            f"uploads/{fund.fund_code}/{batch_id}",
-            p_item.filename,
-        )
-        storage.put_bytes(
-            key,
-            p_item.content,
-            content_type=UPLOAD_CONTENT_TYPES.get(ext, "application/octet-stream"),
-        )
-        stored_files.append(
-            {
-                "filename": p_item.filename,
-                "storage_key": key,
-                "size_bytes": len(p_item.content),
-            }
-        )
+    # 2. Archive immutable uploaded source files in object storage (unless already archived in staging)
+    stored_files: list[dict[str, Any]] = list(prestored_files or [])
+    if archive_files:
+        batch_id = uuid4().hex[:10]
+        for p_item in payloads:
+            ext = Path(p_item.filename).suffix.lower()
+            key = tenant_object_key(
+                principal.tenant_id,
+                f"uploads/{fund.fund_code}/{batch_id}",
+                p_item.filename,
+            )
+            storage.put_bytes(
+                key,
+                p_item.content,
+                content_type=UPLOAD_CONTENT_TYPES.get(ext, "application/octet-stream"),
+            )
+            stored_files.append(
+                {
+                    "filename": p_item.filename,
+                    "storage_key": key,
+                    "size_bytes": len(p_item.content),
+                }
+            )
 
     # 3. Create or reuse reporting period
     period = (
@@ -1450,4 +1415,594 @@ async def import_fund_documents(
         tsr_documents=[],
         steps_completed=steps,
     )
+
+
+@router.post(
+    "/documents/import",
+    response_model=OnboardingSummaryResponse,
+    status_code=status.HTTP_201_CREATED,
+    operation_id="importFundDocuments",
+)
+async def import_fund_documents(
+    fund_name: str = Form(...),
+    client_name: str | None = Form(default=None),
+    fund_code: str | None = Form(default=None),
+    regulatory_regime: str = Form("EXEMPT_PRIVATE"),
+    fund_structure: str = Form("Private Equity"),
+    document_purpose: str = Form("ANNUAL_FINANCIALS"),
+    accounting_standard: str = Form("US GAAP (ASC 946)"),
+    base_currency: str = Form("USD"),
+    publishing_mode: PublishingMode = Form(PublishingMode.FULL),
+    report_date: date | None = Form(default=None),
+    files: list[UploadFile] = File(...),
+    principal: AuthenticatedPrincipal = Depends(
+        require_roles(UserRole.ADMIN, UserRole.CONTROLLER, UserRole.PREPARER)
+    ),
+    session: AsyncSession = Depends(get_db_session),
+    storage: StorageAdapter = Depends(get_storage_adapter),
+) -> OnboardingSummaryResponse:
+    """Onboard a single fund directly from PDF, Word, and/or Excel files."""
+    if not files:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Upload at least one PDF (.pdf), Word (.docx), or Excel (.xlsx/.xlsm) file.",
+        )
+
+    payloads: list[UploadedFilePayload] = []
+    for upload in files:
+        raw_name = Path(upload.filename or "").name
+        ext = Path(raw_name).suffix.lower()
+        if ext not in SUPPORTED_UPLOAD_EXTENSIONS:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=(
+                    f"Unsupported file '{raw_name or 'unnamed'}'. "
+                    "Supported formats: PDF (.pdf), Word (.docx), and Excel (.xlsx, .xlsm)."
+                ),
+            )
+        raw_bytes = await upload.read()
+        if not raw_bytes:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Uploaded file '{raw_name}' is empty.",
+            )
+        payloads.append(UploadedFilePayload(filename=raw_name, content=raw_bytes))
+
+    try:
+        return await _persist_uploaded_fund_bundle(
+            session=session,
+            storage=storage,
+            principal=principal,
+            fund_name=fund_name,
+            client_name=client_name,
+            fund_code=fund_code,
+            regulatory_regime=regulatory_regime,
+            fund_structure=fund_structure,
+            document_purpose=document_purpose,
+            accounting_standard=accounting_standard,
+            base_currency=base_currency,
+            publishing_mode=publishing_mode,
+            report_date=report_date,
+            payloads=payloads,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
+        ) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=f"Unable to parse uploaded document(s): {exc}",
+        ) from exc
+
+
+# ---------------------------------------------------------------------------
+# Bulk 100+ Fund Wizard: Staged Inspection + Async Batch Execution Engine
+# ---------------------------------------------------------------------------
+
+
+class DetectedFileSliceItem(BaseModel):
+    file_id: str
+    filename: str
+    format_label: str
+    size_bytes: int
+    sheet_names: list[str] | None = None
+    page_range: list[int] | None = None
+
+
+class DetectedBulkFundItem(BaseModel):
+    item_id: str
+    fund_name: str
+    client_name: str
+    regulatory_regime: str
+    fund_structure: str
+    document_purpose: str
+    accounting_standard: str
+    base_currency: str
+    publishing_mode: PublishingMode
+    report_date: date | None = None
+    confidence: float
+    needs_review: bool
+    evidence: list[str] = Field(default_factory=list)
+    source_formats: list[str] = Field(default_factory=list)
+    estimated_statements: int = 0
+    estimated_notes: int = 0
+    files: list[DetectedFileSliceItem] = Field(default_factory=list)
+
+
+class BulkInspectResponse(BaseModel):
+    batch_id: str
+    total_files_received: int
+    total_funds_detected: int
+    needs_review_count: int
+    warnings: list[str] = Field(default_factory=list)
+    funds: list[DetectedBulkFundItem] = Field(default_factory=list)
+
+
+class ConfirmedFileSliceRequest(BaseModel):
+    file_id: str = Field(min_length=1, max_length=64)
+    sheet_names: list[str] | None = None
+    page_range: list[int] | None = None
+
+
+class ConfirmedBulkFundRequest(BaseModel):
+    item_id: str = Field(min_length=1, max_length=64)
+    fund_name: str = Field(min_length=1, max_length=255)
+    client_name: str | None = Field(default=None, max_length=255)
+    fund_code: str | None = Field(default=None, max_length=64)
+    regulatory_regime: str = "EXEMPT_PRIVATE"
+    fund_structure: str = "Private Equity"
+    document_purpose: str = "ANNUAL_FINANCIALS"
+    accounting_standard: str = "US GAAP (ASC 946)"
+    base_currency: str = "USD"
+    publishing_mode: PublishingMode = PublishingMode.FULL
+    report_date: date | None = None
+    files: list[ConfirmedFileSliceRequest] = Field(min_length=1)
+
+
+class BulkExecuteRequest(BaseModel):
+    batch_id: str = Field(min_length=1, max_length=64)
+    funds: list[ConfirmedBulkFundRequest] = Field(min_length=1, max_length=250)
+
+
+class BulkJobItemStatus(BaseModel):
+    item_id: str
+    fund_name: str
+    fund_structure: str
+    regulatory_regime: str
+    status: str  # QUEUED | PROCESSING | COMPLETED | FAILED
+    error: str | None = None
+    result: OnboardingSummaryResponse | None = None
+
+
+class BulkJobStatusResponse(BaseModel):
+    job_id: str
+    batch_id: str
+    status: str  # RUNNING | COMPLETED | COMPLETED_WITH_ERRORS | FAILED
+    total_funds: int
+    completed_funds: int
+    failed_funds: int
+    total_statements: int
+    total_notes: int
+    started_at: datetime
+    finished_at: datetime | None = None
+    items: list[BulkJobItemStatus] = Field(default_factory=list)
+
+
+# Tenant-scoped in-memory job cache backed by durable object-storage JSON snapshots
+_BULK_JOB_STORE: dict[str, tuple[UUID, BulkJobStatusResponse]] = {}
+_BULK_JOB_RETRY_SPECS: dict[str, dict[str, ConfirmedBulkFundRequest]] = {}
+_ACTIVE_BATCH_TASKS: set[asyncio.Task[Any]] = set()
+_MAX_CONCURRENT_BULK_FUNDS = 4
+
+
+def _save_job_snapshot(
+    storage: StorageAdapter,
+    tenant_id: UUID,
+    job: BulkJobStatusResponse,
+) -> None:
+    _BULK_JOB_STORE[job.job_id] = (tenant_id, job)
+    job_key = tenant_object_key(tenant_id, "jobs", f"{job.job_id}.json")
+    storage.put_bytes(
+        job_key,
+        job.model_dump_json().encode("utf-8"),
+        content_type="application/json",
+    )
+
+
+def _load_job_snapshot(
+    storage: StorageAdapter,
+    tenant_id: UUID,
+    job_id: str,
+) -> BulkJobStatusResponse | None:
+    cached = _BULK_JOB_STORE.get(job_id)
+    if cached is not None:
+        owner_tid, job = cached
+        if owner_tid != tenant_id:
+            return None
+        return job
+    job_key = tenant_object_key(tenant_id, "jobs", f"{job_id}.json")
+    try:
+        raw = storage.get_bytes(job_key)
+    except Exception:
+        return None
+    job = BulkJobStatusResponse.model_validate_json(raw)
+    _BULK_JOB_STORE[job_id] = (tenant_id, job)
+    return job
+
+
+def _recompute_job_totals(job: BulkJobStatusResponse, *, mark_finished: bool = False) -> None:
+    job.completed_funds = sum(1 for it in job.items if it.status == "COMPLETED")
+    job.failed_funds = sum(1 for it in job.items if it.status == "FAILED")
+    job.total_statements = sum(
+        it.result.statement_count for it in job.items if it.result is not None
+    )
+    job.total_notes = sum(it.result.note_count for it in job.items if it.result is not None)
+    if mark_finished:
+        job.finished_at = datetime.now(UTC)
+        if job.failed_funds == 0:
+            job.status = "COMPLETED"
+        elif job.completed_funds > 0:
+            job.status = "COMPLETED_WITH_ERRORS"
+        else:
+            job.status = "FAILED"
+
+
+async def _run_bulk_onboarding_job(
+    *,
+    job: BulkJobStatusResponse,
+    specs: list[ConfirmedBulkFundRequest],
+    manifest: dict[str, dict[str, Any]],
+    principal: AuthenticatedPrincipal,
+    storage: StorageAdapter,
+) -> None:
+    """Process confirmed funds concurrently (bounded) with isolated per-fund DB transactions."""
+    sem = asyncio.Semaphore(_MAX_CONCURRENT_BULK_FUNDS)
+    item_by_id = {it.item_id: it for it in job.items}
+
+    async def _process_one(spec: ConfirmedBulkFundRequest) -> None:
+        item_state = item_by_id[spec.item_id]
+        async with sem:
+            item_state.status = "PROCESSING"
+            item_state.error = None
+            _save_job_snapshot(storage, principal.tenant_id, job)
+            try:
+                payloads: list[UploadedFilePayload] = []
+                prestored: list[dict[str, Any]] = []
+                for f_slice in spec.files:
+                    meta = manifest.get(f_slice.file_id)
+                    if meta is None:
+                        raise ValueError(f"Staged file '{f_slice.file_id}' not found in batch.")
+                    raw_bytes = await asyncio.to_thread(storage.get_bytes, meta["storage_key"])
+                    pg_range = (
+                        (int(f_slice.page_range[0]), int(f_slice.page_range[1]))
+                        if f_slice.page_range and len(f_slice.page_range) == 2
+                        else None
+                    )
+                    payloads.append(
+                        UploadedFilePayload(
+                            filename=meta["filename"],
+                            content=raw_bytes,
+                            sheet_names=f_slice.sheet_names,
+                            page_range=pg_range,
+                        )
+                    )
+                    prestored.append(
+                        {
+                            "filename": meta["filename"],
+                            "storage_key": meta["storage_key"],
+                            "size_bytes": meta["size_bytes"],
+                        }
+                    )
+
+                async with session_scope() as session:
+                    await set_tenant_rls_context(session, principal.tenant_id)
+                    summary = await _persist_uploaded_fund_bundle(
+                        session=session,
+                        storage=storage,
+                        principal=principal,
+                        fund_name=spec.fund_name,
+                        client_name=spec.client_name,
+                        fund_code=spec.fund_code,
+                        regulatory_regime=spec.regulatory_regime,
+                        fund_structure=spec.fund_structure,
+                        document_purpose=spec.document_purpose,
+                        accounting_standard=spec.accounting_standard,
+                        base_currency=spec.base_currency,
+                        publishing_mode=spec.publishing_mode,
+                        report_date=spec.report_date,
+                        payloads=payloads,
+                        archive_files=False,
+                        prestored_files=prestored,
+                    )
+
+                item_state.status = "COMPLETED"
+                item_state.result = summary
+            except Exception as exc:
+                item_state.status = "FAILED"
+                item_state.error = str(exc)[:400]
+            finally:
+                _recompute_job_totals(job, mark_finished=False)
+                _save_job_snapshot(storage, principal.tenant_id, job)
+
+    await asyncio.gather(*(_process_one(spec) for spec in specs))
+    _recompute_job_totals(job, mark_finished=True)
+    _save_job_snapshot(storage, principal.tenant_id, job)
+
+
+@router.post(
+    "/documents/inspect-batch",
+    response_model=BulkInspectResponse,
+    operation_id="inspectBulkDocuments",
+)
+async def inspect_bulk_documents(
+    default_client_name: str | None = Form(default=None),
+    default_report_date: date | None = Form(default=None),
+    default_publishing_mode: PublishingMode | None = Form(default=None),
+    files: list[UploadFile] = File(...),
+    principal: AuthenticatedPrincipal = Depends(
+        require_roles(UserRole.ADMIN, UserRole.CONTROLLER, UserRole.PREPARER)
+    ),
+    storage: StorageAdapter = Depends(get_storage_adapter),
+) -> BulkInspectResponse:
+    """Stage up to 350 files / ZIP archives, auto-pair & split multi-fund files, and auto-detect fund types."""
+    if not files:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Upload at least one PDF, Word (.docx), Excel (.xlsx/.xlsm), or ZIP archive.",
+        )
+
+    raw_uploads: list[tuple[str, bytes]] = []
+    for upload in files:
+        data = await upload.read()
+        raw_uploads.append((upload.filename or "upload", data))
+
+    inspection = await asyncio.to_thread(
+        inspect_uploaded_batch,
+        raw_uploads,
+        default_client_name=default_client_name,
+        default_report_date=default_report_date,
+        default_publishing_mode=default_publishing_mode.value if default_publishing_mode else None,
+    )
+
+    if not inspection.unpacked_files:
+        detail = (
+            inspection.warnings[0]
+            if inspection.warnings
+            else "No supported PDF, Word (.docx), or Excel (.xlsx/.xlsm) files found."
+        )
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=detail,
+        )
+
+    # Stage unpacked files durably in tenant-prefixed object storage so Step 4 doesn't re-upload
+    batch_id = uuid4().hex[:14]
+    manifest: dict[str, dict[str, Any]] = {}
+    for item in inspection.unpacked_files:
+        ext = Path(item.filename).suffix.lower()
+        key = tenant_object_key(
+            principal.tenant_id,
+            f"staging/{batch_id}",
+            f"{item.file_id}_{item.filename}",
+        )
+        await asyncio.to_thread(
+            storage.put_bytes,
+            key,
+            item.content,
+            UPLOAD_CONTENT_TYPES.get(ext, "application/octet-stream"),
+        )
+        manifest[item.file_id] = {
+            "file_id": item.file_id,
+            "filename": item.filename,
+            "format_label": item.format_label,
+            "storage_key": key,
+            "size_bytes": len(item.content),
+        }
+
+    manifest_key = tenant_object_key(principal.tenant_id, f"staging/{batch_id}", "manifest.json")
+    await asyncio.to_thread(
+        storage.put_bytes,
+        manifest_key,
+        json.dumps(manifest).encode("utf-8"),
+        "application/json",
+    )
+
+    fund_items = [
+        DetectedBulkFundItem(
+            item_id=f.item_id,
+            fund_name=f.fund_name,
+            client_name=f.client_name,
+            regulatory_regime=f.regulatory_regime,
+            fund_structure=f.fund_structure,
+            document_purpose=f.document_purpose,
+            accounting_standard=f.accounting_standard,
+            base_currency=f.base_currency,
+            publishing_mode=PublishingMode(f.publishing_mode),
+            report_date=f.report_date,
+            confidence=f.confidence,
+            needs_review=f.needs_review,
+            evidence=f.evidence,
+            source_formats=f.source_formats,
+            estimated_statements=f.estimated_statements,
+            estimated_notes=f.estimated_notes,
+            files=[
+                DetectedFileSliceItem(
+                    file_id=fs.file_id,
+                    filename=fs.filename,
+                    format_label=fs.format_label,
+                    size_bytes=fs.size_bytes,
+                    sheet_names=fs.sheet_names,
+                    page_range=list(fs.page_range) if fs.page_range else None,
+                )
+                for fs in f.files
+            ],
+        )
+        for f in inspection.detected_funds
+    ]
+
+    return BulkInspectResponse(
+        batch_id=batch_id,
+        total_files_received=len(inspection.unpacked_files),
+        total_funds_detected=len(fund_items),
+        needs_review_count=sum(1 for f in fund_items if f.needs_review),
+        warnings=inspection.warnings,
+        funds=fund_items,
+    )
+
+
+@router.post(
+    "/documents/execute-batch",
+    response_model=BulkJobStatusResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+    operation_id="executeBulkDocuments",
+)
+async def execute_bulk_documents(
+    body: BulkExecuteRequest,
+    principal: AuthenticatedPrincipal = Depends(
+        require_roles(UserRole.ADMIN, UserRole.CONTROLLER, UserRole.PREPARER)
+    ),
+    storage: StorageAdapter = Depends(get_storage_adapter),
+) -> BulkJobStatusResponse:
+    """Launch an async batch onboarding job for 1–250 confirmed/overridden funds from a staged batch."""
+    manifest_key = tenant_object_key(
+        principal.tenant_id, f"staging/{body.batch_id}", "manifest.json"
+    )
+    try:
+        manifest_raw = await asyncio.to_thread(storage.get_bytes, manifest_key)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Staged upload batch not found or expired. Please re-upload your files.",
+        ) from exc
+
+    manifest: dict[str, dict[str, Any]] = json.loads(manifest_raw.decode("utf-8"))
+    job_id = uuid4().hex[:14]
+
+    job = BulkJobStatusResponse(
+        job_id=job_id,
+        batch_id=body.batch_id,
+        status="RUNNING",
+        total_funds=len(body.funds),
+        completed_funds=0,
+        failed_funds=0,
+        total_statements=0,
+        total_notes=0,
+        started_at=datetime.now(UTC),
+        finished_at=None,
+        items=[
+            BulkJobItemStatus(
+                item_id=f.item_id,
+                fund_name=f.fund_name,
+                fund_structure=f.fund_structure,
+                regulatory_regime=REGULATORY_REGIME_META.get(
+                    f.regulatory_regime.strip().upper(),
+                    ("", f.regulatory_regime, ""),
+                )[1],
+                status="QUEUED",
+            )
+            for f in body.funds
+        ],
+    )
+    _BULK_JOB_RETRY_SPECS[job_id] = {f.item_id: f for f in body.funds}
+    _save_job_snapshot(storage, principal.tenant_id, job)
+
+    task = asyncio.create_task(
+        _run_bulk_onboarding_job(
+            job=job,
+            specs=body.funds,
+            manifest=manifest,
+            principal=principal,
+            storage=storage,
+        )
+    )
+    _ACTIVE_BATCH_TASKS.add(task)
+    task.add_done_callback(_ACTIVE_BATCH_TASKS.discard)
+
+    return job
+
+
+@router.get(
+    "/batches/{job_id}",
+    response_model=BulkJobStatusResponse,
+    operation_id="getBulkOnboardingJob",
+)
+async def get_bulk_onboarding_job(
+    job_id: str,
+    principal: AuthenticatedPrincipal = Depends(get_current_principal),
+    storage: StorageAdapter = Depends(get_storage_adapter),
+) -> BulkJobStatusResponse:
+    """Poll live progress & per-fund results for an async bulk onboarding job."""
+    job = _load_job_snapshot(storage, principal.tenant_id, job_id)
+    if job is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Bulk onboarding job not found.",
+        )
+    return job
+
+
+@router.post(
+    "/batches/{job_id}/retry-failed",
+    response_model=BulkJobStatusResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+    operation_id="retryFailedBulkFunds",
+)
+async def retry_failed_bulk_funds(
+    job_id: str,
+    principal: AuthenticatedPrincipal = Depends(
+        require_roles(UserRole.ADMIN, UserRole.CONTROLLER, UserRole.PREPARER)
+    ),
+    storage: StorageAdapter = Depends(get_storage_adapter),
+) -> BulkJobStatusResponse:
+    """Retry only failed funds inside an existing bulk onboarding job."""
+    job = _load_job_snapshot(storage, principal.tenant_id, job_id)
+    if job is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Bulk onboarding job not found.",
+        )
+    spec_map = _BULK_JOB_RETRY_SPECS.get(job_id, {})
+    failed_specs = [
+        spec_map[it.item_id]
+        for it in job.items
+        if it.status == "FAILED" and it.item_id in spec_map
+    ]
+    if not failed_specs:
+        return job
+
+    manifest_key = tenant_object_key(
+        principal.tenant_id, f"staging/{job.batch_id}", "manifest.json"
+    )
+    try:
+        manifest_raw = await asyncio.to_thread(storage.get_bytes, manifest_key)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Staged upload batch no longer available for retry.",
+        ) from exc
+    manifest: dict[str, dict[str, Any]] = json.loads(manifest_raw.decode("utf-8"))
+
+    for it in job.items:
+        if it.status == "FAILED" and it.item_id in spec_map:
+            it.status = "QUEUED"
+            it.error = None
+    job.status = "RUNNING"
+    job.finished_at = None
+    _recompute_job_totals(job, mark_finished=False)
+    _save_job_snapshot(storage, principal.tenant_id, job)
+
+    task = asyncio.create_task(
+        _run_bulk_onboarding_job(
+            job=job,
+            specs=failed_specs,
+            manifest=manifest,
+            principal=principal,
+            storage=storage,
+        )
+    )
+    _ACTIVE_BATCH_TASKS.add(task)
+    task.add_done_callback(_ACTIVE_BATCH_TASKS.discard)
+    return job
+
 
