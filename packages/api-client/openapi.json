@@ -101,6 +101,29 @@
             "title": "Form Type",
             "type": "string"
           },
+          "fund_group_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fund Group Id"
+          },
+          "fund_group_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fund Group Name"
+          },
           "funds": {
             "items": {
               "$ref": "#/components/schemas/OnboardingSummaryResponse"
@@ -115,6 +138,29 @@
           "registration_form": {
             "title": "Registration Form",
             "type": "string"
+          },
+          "template_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Template Id"
+          },
+          "template_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Template Name"
           },
           "total_funds_onboarded": {
             "title": "Total Funds Onboarded",
@@ -380,11 +426,28 @@
       },
       "BulkExecuteRequest": {
         "properties": {
+          "auto_create_group_template": {
+            "default": true,
+            "title": "Auto Create Group Template",
+            "type": "boolean"
+          },
           "batch_id": {
             "maxLength": 64,
             "minLength": 1,
             "title": "Batch Id",
             "type": "string"
+          },
+          "fund_group_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fund Group Id"
           },
           "funds": {
             "items": {
@@ -394,6 +457,29 @@
             "minItems": 1,
             "title": "Funds",
             "type": "array"
+          },
+          "new_fund_group_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "New Fund Group Name"
+          },
+          "template_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Template Id"
           }
         },
         "required": [
@@ -599,6 +685,11 @@
             "title": "Accounting Standard",
             "type": "string"
           },
+          "auto_create_group_template": {
+            "default": true,
+            "title": "Auto Create Group Template",
+            "type": "boolean"
+          },
           "base_currency": {
             "default": "USD",
             "title": "Base Currency",
@@ -615,6 +706,11 @@
               }
             ],
             "title": "Client Name"
+          },
+          "detected_unit_scale": {
+            "default": "EXACT",
+            "title": "Detected Unit Scale",
+            "type": "string"
           },
           "document_purpose": {
             "default": "ANNUAL_FINANCIALS",
@@ -641,6 +737,18 @@
             ],
             "title": "Fund Code"
           },
+          "fund_group_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fund Group Id"
+          },
           "fund_name": {
             "maxLength": 255,
             "minLength": 1,
@@ -657,6 +765,17 @@
             "minLength": 1,
             "title": "Item Id",
             "type": "string"
+          },
+          "new_fund_group_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "New Fund Group Name"
           },
           "publishing_mode": {
             "$ref": "#/components/schemas/PublishingMode",
@@ -678,6 +797,18 @@
               }
             ],
             "title": "Report Date"
+          },
+          "template_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Template Id"
           }
         },
         "required": [
@@ -695,6 +826,17 @@
             "minLength": 1,
             "title": "File Id",
             "type": "string"
+          },
+          "file_role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File Role"
           },
           "page_range": {
             "anyOf": [
@@ -825,6 +967,11 @@
             "title": "Confidence",
             "type": "number"
           },
+          "detected_unit_scale": {
+            "default": "EXACT",
+            "title": "Detected Unit Scale",
+            "type": "string"
+          },
           "document_purpose": {
             "title": "Document Purpose",
             "type": "string"
@@ -861,6 +1008,16 @@
             "title": "Fund Structure",
             "type": "string"
           },
+          "has_holdings": {
+            "default": false,
+            "title": "Has Holdings",
+            "type": "boolean"
+          },
+          "has_trial_balance": {
+            "default": false,
+            "title": "Has Trial Balance",
+            "type": "boolean"
+          },
           "item_id": {
             "title": "Item Id",
             "type": "string"
@@ -894,6 +1051,11 @@
             },
             "title": "Source Formats",
             "type": "array"
+          },
+          "stp_ready": {
+            "default": false,
+            "title": "Stp Ready",
+            "type": "boolean"
           }
         },
         "required": [
@@ -916,6 +1078,11 @@
         "properties": {
           "file_id": {
             "title": "File Id",
+            "type": "string"
+          },
+          "file_role": {
+            "default": "FINANCIAL_REPORT",
+            "title": "File Role",
             "type": "string"
           },
           "filename": {
@@ -2288,6 +2455,16 @@
       },
       "OnboardingSummaryResponse": {
         "properties": {
+          "cross_checks_passed": {
+            "default": 0,
+            "title": "Cross Checks Passed",
+            "type": "integer"
+          },
+          "cross_checks_total": {
+            "default": 0,
+            "title": "Cross Checks Total",
+            "type": "integer"
+          },
           "document_id": {
             "format": "uuid",
             "title": "Document Id",
@@ -2311,6 +2488,29 @@
             "title": "Fund Code",
             "type": "string"
           },
+          "fund_group_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fund Group Id"
+          },
+          "fund_group_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fund Group Name"
+          },
           "fund_id": {
             "format": "uuid",
             "title": "Fund Id",
@@ -2330,6 +2530,11 @@
               }
             ],
             "title": "Fund Structure"
+          },
+          "holdings_ingested": {
+            "default": 0,
+            "title": "Holdings Ingested",
+            "type": "integer"
           },
           "lifecycle_status": {
             "title": "Lifecycle Status",
@@ -2393,10 +2598,43 @@
             "title": "Steps Completed",
             "type": "array"
           },
+          "stp_executed": {
+            "default": false,
+            "title": "Stp Executed",
+            "type": "boolean"
+          },
           "style_library_id": {
             "format": "uuid",
             "title": "Style Library Id",
             "type": "string"
+          },
+          "tb_rows_ingested": {
+            "default": 0,
+            "title": "Tb Rows Ingested",
+            "type": "integer"
+          },
+          "template_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Template Id"
+          },
+          "template_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Template Name"
           },
           "tsr_documents": {
             "items": {
@@ -3234,6 +3472,11 @@
             ],
             "title": "Accession Number"
           },
+          "auto_create_group_template": {
+            "default": true,
+            "title": "Auto Create Group Template",
+            "type": "boolean"
+          },
           "build_tsr_per_class": {
             "default": true,
             "title": "Build Tsr Per Class",
@@ -3249,6 +3492,18 @@
             "$ref": "#/components/schemas/SecFilingCategory",
             "default": "N_CSR"
           },
+          "fund_group_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fund Group Id"
+          },
           "fund_indices": {
             "anyOf": [
               {
@@ -3262,6 +3517,29 @@
               }
             ],
             "title": "Fund Indices"
+          },
+          "new_fund_group_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "New Fund Group Name"
+          },
+          "template_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Template Id"
           }
         },
         "required": [
@@ -3354,6 +3632,11 @@
             ],
             "title": "Accession Number"
           },
+          "auto_create_group_template": {
+            "default": true,
+            "title": "Auto Create Group Template",
+            "type": "boolean"
+          },
           "build_tsr_per_class": {
             "default": true,
             "title": "Build Tsr Per Class",
@@ -3369,12 +3652,47 @@
             "$ref": "#/components/schemas/SecFilingCategory",
             "default": "N_CSR"
           },
+          "fund_group_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fund Group Id"
+          },
           "fund_section_index": {
             "default": 0,
             "maximum": 50.0,
             "minimum": 0.0,
             "title": "Fund Section Index",
             "type": "integer"
+          },
+          "new_fund_group_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "New Fund Group Name"
+          },
+          "template_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Template Id"
           }
         },
         "required": [
@@ -4751,7 +5069,7 @@
     },
     "/api/v1/onboarding/documents/execute-batch": {
       "post": {
-        "description": "Launch an async batch onboarding job for 1\u2013250 confirmed/overridden funds from a staged batch.",
+        "description": "Launch an async batch onboarding job for 1\u2013250 confirmed/overridden funds with shared Client Group & Template.",
         "operationId": "executeBulkDocuments",
         "requestBody": {
           "content": {
@@ -4845,7 +5163,7 @@
     },
     "/api/v1/onboarding/documents/inspect-batch": {
       "post": {
-        "description": "Stage up to 350 files / ZIP archives, auto-pair & split multi-fund files, and auto-detect fund types.",
+        "description": "Stage up to 350 files / ZIP archives (incl. raw TB/Holdings CSV/Excel), auto-pair & detect fund types.",
         "operationId": "inspectBulkDocuments",
         "requestBody": {
           "content": {
@@ -4885,6 +5203,31 @@
           }
         ],
         "summary": "Inspect Bulk Documents",
+        "tags": [
+          "onboarding"
+        ]
+      }
+    },
+    "/api/v1/onboarding/documents/sample-stp-zip": {
+      "get": {
+        "description": "Download a ready-to-drop 3-fund ZIP (Trial Balance CSV + Holdings CSV + Word Footnotes).",
+        "operationId": "downloadSampleStpZip",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Download Sample Stp Zip",
         "tags": [
           "onboarding"
         ]

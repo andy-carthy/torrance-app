@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { T, MONO, SANS } from "../../theme/tokens";
 import { apiClient, getStoredAccessToken } from "../../lib/api";
+import { stpApi, type StpFundGroup, type StpReportTemplate } from "../../lib/stpApi";
 import { BulkStagingGrid } from "./BulkStagingGrid";
 import {
   getFormatBadgeStyle,
@@ -17,9 +18,9 @@ import {
 
 const WIZARD_STEPS: { step: WizardStep; title: string; subtitle: string }[] = [
   { step: 1, title: "Choose Source", subtitle: "SEC EDGAR or Bulk Upload" },
-  { step: 2, title: "Intake & Scan", subtitle: "Select Filing or Drop 100+ Files" },
-  { step: 3, title: "Review & Confirm", subtitle: "Auto-Detected Types & Overrides" },
-  { step: 4, title: "Onboard & Monitor", subtitle: "Live Batch Progress & Results" },
+  { step: 2, title: "Intake & Scan", subtitle: "Filing or 100+ Docs / Raw CSVs" },
+  { step: 3, title: "Group, Template & Review", subtitle: "Segregation, Types & STP Setup" },
+  { step: 4, title: "Onboard & Monitor", subtitle: "Live STP Progress & Results" },
 ];
 
 export function SecOnboardingView({
@@ -37,6 +38,13 @@ export function SecOnboardingView({
   const [step, setStep] = useState<WizardStep>(1);
   const [source, setSource] = useState<OnboardingSource | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
+
+  // Slice 2 STP Binding State: Segregated Client Group + Multi-Tier Template
+  const [selectedFundGroupId, setSelectedFundGroupId] = useState<string>("");
+  const [newFundGroupName, setNewFundGroupName] = useState<string>("");
+  const [selectedTemplateId, setSelectedTemplateId] = useState<string>("");
+  const [autoCreateGroupTemplate, setAutoCreateGroupTemplate] = useState<boolean>(true);
+  const [downloadingSampleZip, setDownloadingSampleZip] = useState<boolean>(false);
 
   // SEC EDGAR State (Steps 2 -> 3 -> 4)
   const [cikInput, setCikInput] = useState("0000842790");
@@ -67,6 +75,16 @@ export function SecOnboardingView({
   const [bulkJob, setBulkJob] = useState<BulkJobStatus | null>(null);
   const [jobFilter, setJobFilter] = useState<"ALL" | "COMPLETED" | "ACTIVE" | "FAILED">("ALL");
 
+  const { data: fundGroups = [] } = useQuery<StpFundGroup[]>({
+    queryKey: ["stp-fund-groups"],
+    queryFn: () => stpApi.listFundGroups(),
+  });
+
+  const { data: availableTemplates = [] } = useQuery<StpReportTemplate[]>({
+    queryKey: ["stp-templates", selectedFundGroupId],
+    queryFn: () => stpApi.listTemplates(selectedFundGroupId || undefined),
+  });
+
   const { data: samples = [] } = useQuery({
     queryKey: ["sec-samples"],
     queryFn: async () => {
@@ -93,6 +111,9 @@ export function SecOnboardingView({
           window.clearInterval(timer);
           await qc.invalidateQueries({ queryKey: ["funds"] });
           await qc.invalidateQueries({ queryKey: ["sidewinder-docs"] });
+          await qc.invalidateQueries({ queryKey: ["stp-fund-groups"] });
+          await qc.invalidateQueries({ queryKey: ["stp-templates"] });
+          await qc.invalidateQueries({ queryKey: ["stp-feeds"] });
         }
       } catch {
         // transient network hiccup; keep polling
@@ -105,6 +126,10 @@ export function SecOnboardingView({
     setStep(1);
     setSource(null);
     setErrorBanner(null);
+    setSelectedFundGroupId("");
+    setNewFundGroupName("");
+    setSelectedTemplateId("");
+    setAutoCreateGroupTemplate(true);
     setSecInspectResult(null);
     setSecBatchSummary(null);
     setUploadFiles([]);
@@ -203,19 +228,31 @@ export function SecOnboardingView({
     setExecutingSecBatch(true);
     setErrorBanner(null);
     try {
-      const { data, error } = await apiClient.POST("/api/v1/onboarding/sec/import-batch", {
-        body: {
+      const token = getStoredAccessToken();
+      const base = import.meta.env.VITE_API_BASE_URL ?? "";
+      const resp = await fetch(`${base}/api/v1/onboarding/sec/import-batch`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
           cik: secInspectResult.cik,
           filing_category: secInspectResult.filing_category,
           accession_number: secInspectResult.accession_number,
           fund_indices: selectedSecIndices,
           build_tsr_per_class: buildTsrPerClass,
-        },
+          fund_group_id: selectedFundGroupId || null,
+          new_fund_group_name: !selectedFundGroupId && newFundGroupName.trim() ? newFundGroupName.trim() : null,
+          template_id: selectedTemplateId || null,
+          auto_create_group_template: autoCreateGroupTemplate,
+        }),
       });
-      if (error || !data) {
+      const data = await resp.json();
+      if (!resp.ok || !data) {
         setErrorBanner(
-          typeof error === "object" && error && "detail" in error
-            ? String((error as any).detail)
+          typeof data?.detail === "string"
+            ? data.detail
             : "Failed to onboard selected SEC funds."
         );
       } else {
@@ -223,6 +260,8 @@ export function SecOnboardingView({
         setStep(4);
         await qc.invalidateQueries({ queryKey: ["funds"] });
         await qc.invalidateQueries({ queryKey: ["sidewinder-docs"] });
+        await qc.invalidateQueries({ queryKey: ["stp-fund-groups"] });
+        await qc.invalidateQueries({ queryKey: ["stp-templates"] });
         window.scrollTo({ top: 0, behavior: "smooth" });
       }
     } catch (err: any) {
@@ -234,7 +273,7 @@ export function SecOnboardingView({
 
   // --- Bulk Upload Handlers ---
   const appendBulkFiles = (incoming: FileList | File[]) => {
-    const allowed = [".pdf", ".docx", ".xlsx", ".xlsm", ".zip"];
+    const allowed = [".pdf", ".docx", ".xlsx", ".xlsm", ".csv", ".zip"];
     const valid: File[] = [];
     const rejected: string[] = [];
     Array.from(incoming).forEach((f) => {
@@ -247,7 +286,7 @@ export function SecOnboardingView({
     });
     if (rejected.length > 0) {
       setErrorBanner(
-        `Skipped unsupported file(s): ${rejected.slice(0, 5).join(", ")}. Supported: .pdf, .docx, .xlsx, .xlsm, .zip.`
+        `Skipped unsupported file(s): ${rejected.slice(0, 5).join(", ")}. Supported: .pdf, .docx, .xlsx, .xlsm, .csv, .zip.`
       );
     } else {
       setErrorBanner(null);
@@ -265,6 +304,34 @@ export function SecOnboardingView({
         });
         return next;
       });
+    }
+  };
+
+  const handleDownloadAndQueueSampleZip = async () => {
+    setDownloadingSampleZip(true);
+    setErrorBanner(null);
+    try {
+      const token = getStoredAccessToken();
+      const base = import.meta.env.VITE_API_BASE_URL ?? "";
+      const resp = await fetch(`${base}/api/v1/onboarding/documents/sample-stp-zip`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (!resp.ok) {
+        setErrorBanner("Unable to generate sample STP ZIP archive.");
+        return;
+      }
+      const blob = await resp.blob();
+      const sampleFile = new File([blob], "kestrel_credit_3_funds_stp.zip", {
+        type: "application/zip",
+      });
+      appendBulkFiles([sampleFile]);
+      if (!defaultSponsor.trim()) {
+        setDefaultSponsor("Kestrel Credit Advisors");
+      }
+    } catch (err: any) {
+      setErrorBanner(err?.message || "Failed to load sample STP ZIP.");
+    } finally {
+      setDownloadingSampleZip(false);
     }
   };
 
@@ -346,6 +413,10 @@ export function SecOnboardingView({
         },
         body: JSON.stringify({
           batch_id: bulkBatchId,
+          fund_group_id: selectedFundGroupId || null,
+          new_fund_group_name: !selectedFundGroupId && newFundGroupName.trim() ? newFundGroupName.trim() : null,
+          template_id: selectedTemplateId || null,
+          auto_create_group_template: autoCreateGroupTemplate,
           funds: includedRows.map((r) => ({
             item_id: r.item_id,
             fund_name: r.fund_name.trim() || "Untitled Fund",
@@ -358,10 +429,12 @@ export function SecOnboardingView({
             base_currency: r.base_currency,
             publishing_mode: r.publishing_mode,
             report_date: r.report_date || defaultReportDate || null,
+            detected_unit_scale: r.detected_unit_scale || "EXACT",
             files: r.files.map((fs) => ({
               file_id: fs.file_id,
               sheet_names: fs.sheet_names ?? null,
               page_range: fs.page_range ?? null,
+              file_role: fs.file_role ?? null,
             })),
           })),
         }),
@@ -1138,14 +1211,16 @@ export function SecOnboardingView({
           >
             <div style={{ fontSize: 30, marginBottom: 8 }}>📂</div>
             <div style={{ ...SANS, fontSize: 14, fontWeight: 700, color: T.textPrimary }}>
-              Drag & drop up to 350 PDF, Word, Excel, or ZIP files here
+              Drag &amp; drop up to 350 PDF, Word, Excel, CSV (Trial Balance / Holdings), or ZIP files here
             </div>
-            <div style={{ ...SANS, fontSize: 12, color: T.textMuted, marginTop: 5, maxWidth: 660, marginInline: "auto" }}>
+            <div style={{ ...SANS, fontSize: 12, color: T.textMuted, marginTop: 5, maxWidth: 700, marginInline: "auto" }}>
               Drop 100 funds at once via a <strong>.zip archive</strong> (one subfolder per fund) or flat files (e.g.,{" "}
-              <code style={{ ...MONO, fontSize: 11 }}>Apex_Credit_FS.xlsx</code> +{" "}
-              <code style={{ ...MONO, fontSize: 11 }}>Apex_Credit_Notes.docx</code>). Multi-fund Excel workbooks & PDFs are split automatically.
+              <code style={{ ...MONO, fontSize: 11 }}>Fund_TB.csv</code> +{" "}
+              <code style={{ ...MONO, fontSize: 11 }}>Fund_Holdings.csv</code> +{" "}
+              <code style={{ ...MONO, fontSize: 11 }}>Fund_Notes.docx</code>). Raw Trial Balance &amp; Holdings files automatically trigger{" "}
+              <strong>live Straight-Through Processing</strong> into Statements, Workpapers, Cross-Checks &amp; Sidewinder Typst PDF!
             </div>
-            <div style={{ marginTop: 14 }}>
+            <div style={{ marginTop: 14, display: "flex", justifyContent: "center", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
               <label
                 htmlFor="bulk-upload-files"
                 style={{
@@ -1163,10 +1238,30 @@ export function SecOnboardingView({
               >
                 + Select Files or ZIP Archive
               </label>
+              <button
+                type="button"
+                disabled={downloadingSampleZip}
+                onClick={handleDownloadAndQueueSampleZip}
+                style={{
+                  ...SANS,
+                  fontSize: 12,
+                  fontWeight: 700,
+                  padding: "8px 14px",
+                  borderRadius: 6,
+                  border: `1px solid ${T.aiBorder}`,
+                  background: T.aiBg,
+                  color: T.aiBase,
+                  cursor: downloadingSampleZip ? "wait" : "pointer",
+                }}
+              >
+                {downloadingSampleZip
+                  ? "Generating 3-Fund STP ZIP..."
+                  : "⚡ Load 3-Fund Sample STP ZIP (TB + Holdings + Notes)"}
+              </button>
               <input
                 id="bulk-upload-files"
                 type="file"
-                accept=".pdf,.docx,.xlsx,.xlsm,.zip"
+                accept=".pdf,.docx,.xlsx,.xlsm,.csv,.zip"
                 multiple
                 onChange={(e) => {
                   if (e.target.files?.length) {
@@ -1397,6 +1492,101 @@ export function SecOnboardingView({
       )}
 
       {/* ================================================================= */}
+      {/* STEP 3 SHARED BAR: CLIENT / FUND GROUP SEGREGATION & STP TEMPLATE */}
+      {/* ================================================================= */}
+      {step === 3 && ((source === "sec" && secInspectResult) || source === "upload") && (
+        <div
+          className="fade-in"
+          style={{
+            background: "#eef2ff",
+            border: "1px solid #c7d2fe",
+            borderRadius: 10,
+            padding: "14px 18px",
+            marginBottom: 14,
+          }}
+        >
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8, marginBottom: 10 }}>
+            <div>
+              <div style={{ ...SANS, fontSize: 12.5, fontWeight: 700, color: "#1e1b4b" }}>
+                🔒 Client / Fund Group Data Segregation &amp; Multi-Tier STP Template
+              </div>
+              <div style={{ ...SANS, fontSize: 11.5, color: "#4338ca", marginTop: 2 }}>
+                Every fund onboarded in this batch is isolated to the selected Client Group and bound to its Multi-Tier Template (Global System → Client Group → Fund Override).
+              </div>
+            </div>
+            <label style={{ ...SANS, fontSize: 11.5, fontWeight: 600, color: "#3730a3", display: "flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
+              <input
+                type="checkbox"
+                checked={autoCreateGroupTemplate}
+                onChange={(e) => setAutoCreateGroupTemplate(e.target.checked)}
+              />
+              Auto-seed Client Group Template from harvested scale &amp; brand style
+            </label>
+          </div>
+          <div style={{ display: "grid", gridTemplateColumns: selectedFundGroupId ? "1fr 1fr" : "1fr 1fr 1fr", gap: 10 }}>
+            <div>
+              <label style={{ ...SANS, fontSize: 10.5, fontWeight: 700, color: "#3730a3", display: "block", marginBottom: 3 }}>
+                Target Segregated Client / Fund Group
+              </label>
+              <select
+                value={selectedFundGroupId}
+                onChange={(e) => {
+                  setSelectedFundGroupId(e.target.value);
+                  setSelectedTemplateId("");
+                }}
+                style={{ ...SANS, width: "100%", padding: "7px 9px", borderRadius: 6, border: "1px solid #a5b4fc", background: "#fff", fontSize: 12 }}
+              >
+                <option value="">+ Auto-Create New Segregated Client Group</option>
+                {fundGroups.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    🔒 {g.client_name} · {g.group_name} ({g.fund_count} funds)
+                  </option>
+                ))}
+              </select>
+            </div>
+            {!selectedFundGroupId && (
+              <div>
+                <label style={{ ...SANS, fontSize: 10.5, fontWeight: 700, color: "#3730a3", display: "block", marginBottom: 3 }}>
+                  New Client Group Name (optional)
+                </label>
+                <input
+                  value={newFundGroupName}
+                  onChange={(e) => setNewFundGroupName(e.target.value)}
+                  placeholder={
+                    source === "sec" && secInspectResult
+                      ? `${secInspectResult.entity_name} Trust`
+                      : `${defaultSponsor || "Sponsor"} Complex`
+                  }
+                  style={{ ...SANS, width: "100%", padding: "7px 9px", borderRadius: 6, border: "1px solid #a5b4fc", background: "#fff", fontSize: 12, boxSizing: "border-box" }}
+                />
+              </div>
+            )}
+            <div>
+              <label style={{ ...SANS, fontSize: 10.5, fontWeight: 700, color: "#3730a3", display: "block", marginBottom: 3 }}>
+                Multi-Tier Reporting Template
+              </label>
+              <select
+                value={selectedTemplateId}
+                onChange={(e) => setSelectedTemplateId(e.target.value)}
+                style={{ ...SANS, width: "100%", padding: "7px 9px", borderRadius: 6, border: "1px solid #a5b4fc", background: "#fff", fontSize: 12 }}
+              >
+                <option value="">
+                  {selectedFundGroupId
+                    ? "Use Client Group Default Template (Recommended)"
+                    : "Auto-Create Client Group Template from Filing/Docs (Recommended)"}
+                </option>
+                {availableTemplates.map((tpl) => (
+                  <option key={tpl.id} value={tpl.id}>
+                    [{tpl.scope_level}] {tpl.name} (v{tpl.version})
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ================================================================= */}
       {/* STEP 3A: SEC EDGAR FUND & TSR CONFIRMATION                        */}
       {/* ================================================================= */}
       {step === 3 && source === "sec" && secInspectResult && (
@@ -1603,6 +1793,20 @@ export function SecOnboardingView({
                   <strong>{secBatchSummary.total_notes}</strong> Notes analyzed ·{" "}
                   <strong>{secBatchSummary.total_tsr_documents}</strong> Share-Class TSRs built
                 </div>
+                {(secBatchSummary.fund_group_name || secBatchSummary.template_name) && (
+                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 6 }}>
+                    {secBatchSummary.fund_group_name && (
+                      <span style={{ ...MONO, fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 4, background: "#eef2ff", color: "#3730a3", border: "1px solid #c7d2fe" }}>
+                        🔒 Group: {secBatchSummary.fund_group_name}
+                      </span>
+                    )}
+                    {secBatchSummary.template_name && (
+                      <span style={{ ...MONO, fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 4, background: "#fff", color: T.actionBase, border: `1px solid ${T.border}` }}>
+                        ⚙ Template: {secBatchSummary.template_name}
+                      </span>
+                    )}
+                  </div>
+                )}
               </div>
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                 {onBackToDashboard && (
@@ -1947,31 +2151,45 @@ export function SecOnboardingView({
                         </td>
                         <td style={{ padding: "10px 14px" }}>
                           {it.result ? (
-                            <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                              <span style={{ ...MONO, fontSize: 11, color: T.textPrimary }}>
-                                {it.result.statement_count} stmts · {it.result.note_count} notes ·{" "}
-                                {it.result.moniker_count} monikers
-                              </span>
-                              {(it.result.source_formats || []).map((fmt) => {
-                                const st = getFormatBadgeStyle(fmt);
-                                return (
-                                  <span
-                                    key={fmt}
-                                    style={{
-                                      ...MONO,
-                                      fontSize: 9,
-                                      fontWeight: 700,
-                                      padding: "1px 5px",
-                                      borderRadius: 3,
-                                      background: st.bg,
-                                      color: st.color,
-                                      border: `1px solid ${st.border}`,
-                                    }}
-                                  >
-                                    {st.label}
+                            <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                              <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                                {it.result.stp_executed && (
+                                  <span style={{ ...MONO, fontSize: 9.5, fontWeight: 700, padding: "2px 6px", borderRadius: 4, background: "#eef2ff", color: "#3730a3", border: "1px solid #c7d2fe" }}>
+                                    ⚡ LIVE STP · {it.result.tb_rows_ingested || 0} GL · {it.result.holdings_ingested || 0} Pos · {it.result.cross_checks_passed || 0}/{it.result.cross_checks_total || 0} PASS
                                   </span>
-                                );
-                              })}
+                                )}
+                                <span style={{ ...MONO, fontSize: 11, color: T.textPrimary }}>
+                                  {it.result.statement_count} stmts · {it.result.note_count} notes ·{" "}
+                                  {it.result.moniker_count} monikers
+                                </span>
+                                {(it.result.source_formats || []).map((fmt) => {
+                                  const st = getFormatBadgeStyle(fmt);
+                                  return (
+                                    <span
+                                      key={fmt}
+                                      style={{
+                                        ...MONO,
+                                        fontSize: 9,
+                                        fontWeight: 700,
+                                        padding: "1px 5px",
+                                        borderRadius: 3,
+                                        background: st.bg,
+                                        color: st.color,
+                                        border: `1px solid ${st.border}`,
+                                      }}
+                                    >
+                                      {st.label}
+                                    </span>
+                                  );
+                                })}
+                              </div>
+                              {(it.result.fund_group_name || it.result.template_name) && (
+                                <div style={{ ...MONO, fontSize: 10, color: T.textMuted }}>
+                                  {it.result.fund_group_name ? `🔒 ${it.result.fund_group_name}` : ""}
+                                  {it.result.fund_group_name && it.result.template_name ? " · " : ""}
+                                  {it.result.template_name ? `⚙ ${it.result.template_name}` : ""}
+                                </div>
+                              )}
                             </div>
                           ) : (
                             <span style={{ ...SANS, fontSize: 11, color: T.textMuted }}>—</span>
@@ -1980,6 +2198,15 @@ export function SecOnboardingView({
                         <td style={{ padding: "10px 14px", textAlign: "right", whiteSpace: "nowrap" }}>
                           {it.result && (
                             <div style={{ display: "inline-flex", gap: 6 }}>
+                              {onOpenFundWorkspace && it.result.stp_executed && (
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenFundWorkspace(it.result!.fund_id, "explorer")}
+                                  style={{ ...SANS, fontSize: 11, fontWeight: 700, padding: "5px 10px", borderRadius: 5, border: `1px solid ${T.aiBorder}`, background: T.aiBg, color: T.aiBase, cursor: "pointer" }}
+                                >
+                                  Data Explorer
+                                </button>
+                              )}
                               {onOpenFundWorkspace && (
                                 <button
                                   type="button"

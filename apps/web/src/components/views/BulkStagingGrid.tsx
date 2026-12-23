@@ -750,7 +750,7 @@ export function BulkStagingGrid({
 
                     {/* Auto-Detected Regime + Fund Structure + Confidence + Evidence */}
                     <td style={{ padding: "10px 10px" }}>
-                      <div style={{ display: "flex", gap: 5, alignItems: "center", marginBottom: 5 }}>
+                      <div style={{ display: "flex", gap: 5, alignItems: "center", marginBottom: 5, flexWrap: "wrap" }}>
                         <span
                           style={{
                             ...MONO,
@@ -766,6 +766,29 @@ export function BulkStagingGrid({
                         >
                           {statusBadge.label}
                         </span>
+                        {row.stp_ready && (
+                          <span
+                            title="Raw Trial Balance / Holdings detected — will auto-run Straight-Through Processing into Statements, Workpapers, Cross-Checks & Typst PDF"
+                            style={{
+                              ...MONO,
+                              fontSize: 9.5,
+                              fontWeight: 700,
+                              padding: "2px 6px",
+                              borderRadius: 4,
+                              background: "#eef2ff",
+                              color: "#3730a3",
+                              border: "1px solid #c7d2fe",
+                              whiteSpace: "nowrap",
+                            }}
+                          >
+                            ⚡ Live STP
+                            {row.has_trial_balance && row.has_holdings
+                              ? " (TB + Holdings)"
+                              : row.has_trial_balance
+                                ? " (TB)"
+                                : " (Holdings)"}
+                          </span>
+                        )}
                         {row.needs_review && !row.confirmed && row.included && (
                           <button
                             type="button"

@@ -366,3 +366,119 @@ async def test_stp_csv_upload_and_100_fund_batch_propagation(
     )
     assert feeds_resp.status_code == 200
     assert any(f["filename"] == "apx_001_tb_refresh.csv" for f in feeds_resp.json())
+
+
+@pytest.mark.asyncio
+async def test_onboarding_wizard_bulk_stp_zip_end_to_end(
+    api_client: AsyncClient,
+) -> None:
+    """Prove 4-step Bulk Onboarding Wizard natively connects into Client Group, Template & Live STP."""
+    import asyncio
+
+    suffix = uuid4().hex[:8]
+    admin_email = f"wiz-stp-{suffix}@torrance.com"
+    await create_tenant_and_user(
+        slug_prefix=f"wiz-{suffix}",
+        email=admin_email,
+        role=UserRole.ADMIN,
+    )
+    hdrs = await _login(api_client, admin_email, "test-password-123")
+
+    # 1. Download the built-in 3-fund Sample STP ZIP (each fund has TB CSV + Holdings CSV + Notes DOCX)
+    zip_resp = await api_client.get("/api/v1/onboarding/documents/sample-stp-zip", headers=hdrs)
+    assert zip_resp.status_code == 200, zip_resp.text
+    zip_bytes = zip_resp.content
+    assert zip_bytes[:2] == b"PK"
+
+    # 2. Step 2: Inspect-batch unpacks ZIP, auto-pairs TB + Holdings + Word per fund, marks stp_ready=True
+    insp_resp = await api_client.post(
+        "/api/v1/onboarding/documents/inspect-batch",
+        headers=hdrs,
+        files={"files": ("kestrel_3_funds.zip", zip_bytes, "application/zip")},
+        data={"default_client_name": "Kestrel Credit Advisors"},
+    )
+    assert insp_resp.status_code == 200, insp_resp.text
+    insp = insp_resp.json()
+    assert insp["total_funds_detected"] == 3
+    assert all(f["has_trial_balance"] is True for f in insp["funds"])
+    assert all(f["has_holdings"] is True for f in insp["funds"])
+    assert all(f["stp_ready"] is True for f in insp["funds"])
+    assert all(f["detected_unit_scale"] == "THOUSANDS" for f in insp["funds"])
+
+    # 3. Step 4: Execute-batch creating a new segregated Client Group + auto-seeded Group Template!
+    exec_payload = {
+        "batch_id": insp["batch_id"],
+        "new_fund_group_name": f"Kestrel Credit Complex {suffix}",
+        "auto_create_group_template": True,
+        "funds": [
+            {
+                "item_id": f["item_id"],
+                "fund_name": f["fund_name"],
+                "client_name": f["client_name"],
+                "regulatory_regime": f["regulatory_regime"],
+                "fund_structure": f["fund_structure"],
+                "document_purpose": f["document_purpose"],
+                "accounting_standard": f["accounting_standard"],
+                "base_currency": f["base_currency"],
+                "publishing_mode": f["publishing_mode"],
+                "report_date": f["report_date"],
+                "detected_unit_scale": f["detected_unit_scale"],
+                "files": [
+                    {
+                        "file_id": sl["file_id"],
+                        "sheet_names": sl.get("sheet_names"),
+                        "page_range": sl.get("page_range"),
+                        "file_role": sl.get("file_role"),
+                    }
+                    for sl in f["files"]
+                ],
+            }
+            for f in insp["funds"]
+        ],
+    }
+    exec_resp = await api_client.post(
+        "/api/v1/onboarding/documents/execute-batch",
+        headers=hdrs,
+        json=exec_payload,
+    )
+    assert exec_resp.status_code == 202, exec_resp.text
+    job_id = exec_resp.json()["job_id"]
+
+    # Poll until async job completes
+    job = exec_resp.json()
+    for _ in range(40):
+        if job["status"] != "RUNNING":
+            break
+        await asyncio.sleep(0.25)
+        job = (await api_client.get(f"/api/v1/onboarding/batches/{job_id}", headers=hdrs)).json()
+
+    assert job["status"] == "COMPLETED", job
+    assert job["completed_funds"] == 3
+    assert job["failed_funds"] == 0
+
+    # Verify every fund got bound to the same segregated Client Group, auto-template, raw TB/Holdings & 7/7 checks!
+    group_ids = set()
+    template_ids = set()
+    for item in job["items"]:
+        res = item["result"]
+        assert res["stp_executed"] is True
+        assert res["tb_rows_ingested"] == 22
+        assert res["holdings_ingested"] == 10
+        assert res["cross_checks_passed"] == 7
+        assert res["cross_checks_total"] == 7
+        assert res["statement_count"] == 4
+        assert res["note_count"] >= 3
+        assert res["fund_group_id"] is not None
+        assert res["template_id"] is not None
+        group_ids.add(res["fund_group_id"])
+        template_ids.add(res["template_id"])
+
+    assert len(group_ids) == 1
+    assert len(template_ids) == 1
+
+    # Verify live Typst PDF compiles directly from one of the wizard-onboarded STP funds!
+    doc_id = job["items"][0]["result"]["document_id"]
+    pdf_resp = await api_client.get(f"/api/v1/sidewinder/documents/{doc_id}/pdf", headers=hdrs)
+    assert pdf_resp.status_code == 200
+    assert pdf_resp.content.startswith(b"%PDF-")
+

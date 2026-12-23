@@ -10,6 +10,7 @@ Designed for 100+ fund enterprise onboarding:
 
 from __future__ import annotations
 
+import csv
 import io
 import re
 import zipfile
@@ -25,6 +26,7 @@ from docx import Document as DocxDocument
 from app.engines.document_parser import SUPPORTED_UPLOAD_EXTENSIONS
 from app.engines.sec_parser import _clean_text
 
+BULK_UPLOAD_EXTENSIONS = SUPPORTED_UPLOAD_EXTENSIONS | {".csv"}
 MAX_BATCH_FILES = 350
 MAX_TOTAL_UNPACKED_BYTES = 300 * 1024 * 1024  # 300 MB safety ceiling
 
@@ -34,7 +36,7 @@ _FILE_SUFFIX_NOISE_RE = re.compile(
     r"annual|semi[\s_\-]?annual|interim|quarterly|report|audit|audited|unaudited|"
     r"draft|final|v\d+|rev\d+|ppm|om|prospectus|offering|memo|memorandum|"
     r"workbook|schedule|soi|soa|soo|scna|highlights|tb|trial[\s_\-]?balance|"
-    r"q[1-4]|fy\d{2,4}|20\d{2}"
+    r"holdings?|positions?|portfolio|gl|raw|feed|q[1-4]|fy\d{2,4}|20\d{2}"
     r")(?=$|[\s_\-.])",
     re.IGNORECASE,
 )
@@ -82,7 +84,7 @@ class UnpackedFileItem:
     file_id: str
     filename: str
     content: bytes
-    format_label: str  # PDF | WORD | EXCEL
+    format_label: str  # PDF | WORD | EXCEL | CSV
     folder_hint: str | None = None
     archive_source: str | None = None
 
@@ -95,6 +97,7 @@ class DetectedFileSlice:
     size_bytes: int
     sheet_names: list[str] | None = None
     page_range: tuple[int, int] | None = None
+    file_role: str = "FINANCIAL_REPORT"  # FINANCIAL_REPORT | TRIAL_BALANCE | HOLDINGS
 
 
 @dataclass
@@ -116,6 +119,10 @@ class DetectedBulkFund:
     estimated_statements: int
     estimated_notes: int
     files: list[DetectedFileSlice] = field(default_factory=list)
+    has_trial_balance: bool = False
+    has_holdings: bool = False
+    stp_ready: bool = False
+    detected_unit_scale: str = "EXACT"
 
 
 @dataclass
@@ -126,6 +133,8 @@ class BulkInspectionResult:
 
 
 def _format_from_ext(ext: str) -> str:
+    if ext == ".csv":
+        return "CSV"
     if ext in (".xlsx", ".xlsm"):
         return "EXCEL"
     if ext == ".docx":
@@ -133,10 +142,45 @@ def _format_from_ext(ext: str) -> str:
     return "PDF"
 
 
+def detect_tabular_role(headers: list[str], filename: str) -> str:
+    """Classify a CSV or Excel sheet as TRIAL_BALANCE, HOLDINGS, or FINANCIAL_REPORT."""
+    norm_headers = {str(h or "").strip().lower().replace(" ", "_") for h in headers if h}
+    lower_name = filename.lower()
+
+    tb_header_hits = norm_headers & {
+        "account_code",
+        "acct",
+        "gl_account",
+        "ending_balance",
+        "account_number",
+    }
+    if tb_header_hits or ({"debit", "credit"} <= norm_headers):
+        return "TRIAL_BALANCE"
+
+    hd_header_hits = norm_headers & {
+        "security_id",
+        "cusip",
+        "isin",
+        "sedol",
+        "market_value",
+        "fair_value_level",
+        "fvlevel",
+        "cost_basis",
+    }
+    if len(hd_header_hits) >= 2 or ({"security_name", "market_value"} <= norm_headers):
+        return "HOLDINGS"
+
+    if any(k in lower_name for k in ("trial_balance", "trial-balance", "_tb.", "-tb.", "gl_")):
+        return "TRIAL_BALANCE"
+    if any(k in lower_name for k in ("holdings", "positions", "_soi.", "-soi.")):
+        return "HOLDINGS"
+    return "FINANCIAL_REPORT"
+
+
 def unpack_uploaded_files(
     raw_uploads: list[tuple[str, bytes]],
 ) -> tuple[list[UnpackedFileItem], list[str]]:
-    """Unpack raw uploaded files & ZIP archives into flat list of supported PDF/Word/Excel items."""
+    """Unpack raw uploaded files & ZIP archives into flat list of supported PDF/Word/Excel/CSV items."""
     unpacked: list[UnpackedFileItem] = []
     warnings: list[str] = []
     total_bytes = 0
@@ -157,7 +201,7 @@ def unpack_uploaded_files(
                             continue
                         member_name = parts[-1]
                         m_ext = Path(member_name).suffix.lower()
-                        if m_ext not in SUPPORTED_UPLOAD_EXTENSIONS:
+                        if m_ext not in BULK_UPLOAD_EXTENSIONS:
                             warnings.append(f"Skipped unsupported archive file '{info.filename}'")
                             continue
                         if len(unpacked) >= MAX_BATCH_FILES:
@@ -189,9 +233,9 @@ def unpack_uploaded_files(
                 warnings.append(f"'{clean_name}' is not a valid ZIP archive and was skipped.")
             continue
 
-        if ext not in SUPPORTED_UPLOAD_EXTENSIONS:
+        if ext not in BULK_UPLOAD_EXTENSIONS:
             warnings.append(
-                f"Skipped unsupported file '{clean_name}' (supported: .pdf, .docx, .xlsx, .xlsm, .zip)."
+                f"Skipped unsupported file '{clean_name}' (supported: .pdf, .docx, .xlsx, .xlsm, .csv, .zip)."
             )
             continue
         if not raw_bytes:
@@ -592,24 +636,54 @@ class _ScannedFileUnit:
     estimated_notes: int
     sheet_names: list[str] | None = None
     page_range: tuple[int, int] | None = None
+    file_role: str = "FINANCIAL_REPORT"
+
+
+def _scan_csv_units(item: UnpackedFileItem) -> list[_ScannedFileUnit]:
+    """Scan a CSV file and auto-classify as TRIAL_BALANCE or HOLDINGS for live STP."""
+    text = item.content.decode("utf-8-sig", errors="replace")
+    reader = csv.reader(io.StringIO(text))
+    rows = list(reader)
+    headers = [str(c or "").strip() for c in (rows[0] if rows else [])]
+    role = detect_tabular_role(headers, item.filename)
+    if role == "FINANCIAL_REPORT":
+        role = "TRIAL_BALANCE"
+    sample_lines = [" ".join(headers)] + [" ".join(r[:6]) for r in rows[1:25]]
+    hint = item.folder_hint or item.filename
+    return [
+        _ScannedFileUnit(
+            item=item,
+            unit_name_hint=hint,
+            pairing_key=_pairing_key(hint),
+            text_sample="\n".join(sample_lines),
+            estimated_statements=3 if role == "TRIAL_BALANCE" else 1,
+            estimated_notes=0,
+            file_role=role,
+        )
+    ]
 
 
 def _scan_excel_units(item: UnpackedFileItem) -> list[_ScannedFileUnit]:
     """Quick-scan an Excel workbook; automatically split if tabs belong to distinct funds."""
     wb = openpyxl.load_workbook(io.BytesIO(item.content), data_only=True, read_only=True)
-    visible_sheets: list[tuple[str, str, bool]] = []  # (sheet_name, sample_text, is_note_tab)
+    visible_sheets: list[tuple[str, str, bool, list[str]]] = []
     for sheet_name in wb.sheetnames:
         ws = wb[sheet_name]
         if getattr(ws, "sheet_state", "visible") != "visible":
             continue
         lines: list[str] = []
-        for row in ws.iter_rows(min_row=1, max_row=35, min_col=1, max_col=8, values_only=True):
+        first_headers: list[str] = []
+        for r_idx, row in enumerate(
+            ws.iter_rows(min_row=1, max_row=35, min_col=1, max_col=10, values_only=True)
+        ):
             vals = [_clean_text(str(v)) for v in row if v is not None and str(v).strip()]
             if vals:
+                if not first_headers and r_idx < 3:
+                    first_headers = vals
                 lines.append(" ".join(vals))
         sample = "\n".join(lines)
         is_note = any(k in sheet_name.lower() for k in ("note", "disclosure", "footnote", "narrative"))
-        visible_sheets.append((sheet_name, sample, is_note))
+        visible_sheets.append((sheet_name, sample, is_note, first_headers))
     wb.close()
 
     if not visible_sheets:
@@ -624,15 +698,32 @@ def _scan_excel_units(item: UnpackedFileItem) -> list[_ScannedFileUnit]:
             )
         ]
 
+    # Single-sheet raw TB / Holdings Excel workbooks route straight into STP!
+    if len(visible_sheets) == 1:
+        role = detect_tabular_role(visible_sheets[0][3], f"{item.filename} {visible_sheets[0][0]}")
+        if role in ("TRIAL_BALANCE", "HOLDINGS"):
+            hint = item.folder_hint or item.filename
+            return [
+                _ScannedFileUnit(
+                    item=item,
+                    unit_name_hint=hint,
+                    pairing_key=_pairing_key(hint),
+                    text_sample=f"{visible_sheets[0][0]}\n{visible_sheets[0][1]}",
+                    estimated_statements=3 if role == "TRIAL_BALANCE" else 1,
+                    estimated_notes=0,
+                    file_role=role,
+                )
+            ]
+
     # Check if tabs encode distinct funds via "<Fund Name> - <Statement>" or "<Fund Name> | <Statement>"
-    prefixed_groups: dict[str, list[tuple[str, str, bool]]] = {}
+    prefixed_groups: dict[str, list[tuple[str, str, bool, list[str]]]] = {}
     matched_count = 0
-    for s_name, s_txt, is_note in visible_sheets:
+    for s_name, s_txt, is_note, hdrs in visible_sheets:
         m = _TAB_SPLIT_RE.match(s_name.strip())
         if m:
             prefix = m.group(1).strip()
             if not _STATEMENT_TAB_RE.match(prefix):
-                prefixed_groups.setdefault(prefix, []).append((s_name, s_txt, is_note))
+                prefixed_groups.setdefault(prefix, []).append((s_name, s_txt, is_note, hdrs))
                 matched_count += 1
 
     if len(prefixed_groups) >= 2 and matched_count >= max(2, len(visible_sheets) // 2):
@@ -784,6 +875,15 @@ def _scan_pdf_units(item: UnpackedFileItem) -> list[_ScannedFileUnit]:
     ]
 
 
+def _detect_scale_from_text(text: str) -> str:
+    lower = text.lower()
+    if re.search(r"\bin\s+millions\b|\(\$\s*in\s+millions\)|000,000s", lower):
+        return "MILLIONS"
+    if re.search(r"\bin\s+thousands\b|\(\$\s*in\s+thousands\)|000s\)", lower):
+        return "THOUSANDS"
+    return "EXACT"
+
+
 def inspect_uploaded_batch(
     raw_uploads: list[tuple[str, bytes]],
     *,
@@ -791,7 +891,7 @@ def inspect_uploaded_batch(
     default_report_date: date | None = None,
     default_publishing_mode: str | None = None,
 ) -> BulkInspectionResult:
-    """Unpack, split multi-fund files, auto-pair complementary files, and classify all funds in a bulk upload."""
+    """Unpack, split multi-fund files, auto-pair complementary files (incl. raw TB/Holdings), and classify all funds."""
     unpacked, warnings = unpack_uploaded_files(raw_uploads)
     if not unpacked:
         return BulkInspectionResult(unpacked_files=[], detected_funds=[], warnings=warnings)
@@ -799,7 +899,9 @@ def inspect_uploaded_batch(
     units: list[_ScannedFileUnit] = []
     for item in unpacked:
         try:
-            if item.format_label == "EXCEL":
+            if item.format_label == "CSV":
+                units.extend(_scan_csv_units(item))
+            elif item.format_label == "EXCEL":
                 units.extend(_scan_excel_units(item))
             elif item.format_label == "WORD":
                 units.extend(_scan_docx_units(item))
@@ -808,42 +910,60 @@ def inspect_uploaded_batch(
         except Exception as exc:
             warnings.append(f"Could not inspect '{item.filename}': {exc}")
 
-    # Group complementary units (e.g. FundA_Statements.xlsx + FundA_Notes.docx) by pairing_key or detected entity name
+    # Group complementary units (e.g. FundA_TB.csv + FundA_Holdings.csv + FundA_Notes.docx)
     groups: dict[str, list[_ScannedFileUnit]] = {}
     for u in units:
-        detected_title = _extract_fund_name_from_text(u.text_sample, u.unit_name_hint)
+        detected_title = (
+            _humanize_stem(u.unit_name_hint)
+            if u.file_role in ("TRIAL_BALANCE", "HOLDINGS")
+            else _extract_fund_name_from_text(u.text_sample, u.unit_name_hint)
+        )
         # Prefer pairing by ZIP folder hint when present; else match filename pairing key or detected entity name
         if u.item.folder_hint and not u.sheet_names and not u.page_range:
             key = f"folder:{_pairing_key(u.item.folder_hint)}"
         else:
             name_key = _pairing_key(detected_title)
             file_key = u.pairing_key
-            if name_key and name_key in groups:
-                key = name_key
-            elif file_key and file_key in groups:
+            if file_key and file_key in groups:
                 key = file_key
+            elif name_key and name_key in groups:
+                key = name_key
             else:
-                key = name_key or file_key or uuid4().hex[:8]
+                key = file_key or name_key or uuid4().hex[:8]
         groups.setdefault(key, []).append(u)
 
     detected_funds: list[DetectedBulkFund] = []
     for grp_units in groups.values():
-        combined_text = "\n\n".join(u.text_sample for u in grp_units if u.text_sample)
+        # Prefer narrative/report units first when extracting fund name & regime signals
+        sorted_units = sorted(
+            grp_units, key=lambda x: 0 if x.file_role == "FINANCIAL_REPORT" else 1
+        )
+        combined_text = "\n\n".join(u.text_sample for u in sorted_units if u.text_sample)
         formats = sorted({u.item.format_label for u in grp_units})
         est_stmts = sum(u.estimated_statements for u in grp_units)
         est_notes = sum(u.estimated_notes for u in grp_units)
-        primary_hint = grp_units[0].unit_name_hint
+        primary_hint = sorted_units[0].unit_name_hint
+        has_tb = any(u.file_role == "TRIAL_BALANCE" for u in grp_units)
+        has_hd = any(u.file_role == "HOLDINGS" for u in grp_units)
+        stp_ready = has_tb or has_hd
+        unit_scale = _detect_scale_from_text(combined_text)
 
         classified = classify_fund_signals(
             text_sample=combined_text,
             name_hint=primary_hint,
             formats=formats,
-            estimated_statements=est_stmts,
+            estimated_statements=max(est_stmts, 3 if has_tb else est_stmts),
             estimated_notes=est_notes,
             default_sponsor=default_client_name,
             default_report_date=default_report_date,
             default_publishing_mode=default_publishing_mode,
         )
+
+        ev = list(classified["evidence"]) if isinstance(classified["evidence"], list) else []
+        if has_tb:
+            ev.insert(0, "Raw Trial Balance detected -> Live STP Statements + Workpapers")
+        if has_hd:
+            ev.insert(0 if not has_tb else 1, "Raw Holdings detected -> Dynamic Schedule of Investments")
 
         file_slices = [
             DetectedFileSlice(
@@ -853,6 +973,7 @@ def inspect_uploaded_batch(
                 size_bytes=len(u.item.content),
                 sheet_names=u.sheet_names,
                 page_range=u.page_range,
+                file_role=u.file_role,
             )
             for u in grp_units
         ]
@@ -867,20 +988,22 @@ def inspect_uploaded_batch(
                 document_purpose=str(classified["document_purpose"]),
                 accounting_standard=str(classified["accounting_standard"]),
                 base_currency=str(classified["base_currency"]),
-                publishing_mode=str(classified["publishing_mode"]),
+                publishing_mode="FULL" if stp_ready else str(classified["publishing_mode"]),
                 report_date=classified["report_date"] if isinstance(classified["report_date"], date) else None,
-                confidence=float(classified["confidence"]),
-                needs_review=bool(classified["needs_review"]),
-                evidence=list(classified["evidence"]) if isinstance(classified["evidence"], list) else [],
+                confidence=max(float(classified["confidence"]), 0.85 if stp_ready else 0.0),
+                needs_review=False if (stp_ready and float(classified["confidence"]) >= 0.72) else bool(classified["needs_review"]),
+                evidence=ev[:4],
                 source_formats=formats,
-                estimated_statements=est_stmts,
+                estimated_statements=max(est_stmts, 4 if (has_tb and has_hd) else 3 if has_tb else est_stmts),
                 estimated_notes=est_notes,
                 files=file_slices,
+                has_trial_balance=has_tb,
+                has_holdings=has_hd,
+                stp_ready=stp_ready,
+                detected_unit_scale=unit_scale,
             )
         )
 
-    # Sort Needs Review first or alphabetically? Put Needs Review at the top? Actually keep upload order
-    # so users see their files in familiar order, while filter tabs let them jump straight to Needs Review.
     return BulkInspectionResult(
         unpacked_files=unpacked,
         detected_funds=detected_funds,

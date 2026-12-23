@@ -117,6 +117,9 @@ export function getFormatBadgeStyle(labelOrFilename: string): {
   border: string;
 } {
   const lower = labelOrFilename.toLowerCase();
+  if (lower === "csv" || lower.endsWith(".csv")) {
+    return { label: "CSV", bg: "#eef2ff", color: "#3730a3", border: "#c7d2fe" };
+  }
   if (lower === "excel" || lower.endsWith(".xlsx") || lower.endsWith(".xlsm")) {
     return { label: "EXCEL", bg: "#ecfdf5", color: "#047857", border: "#a7f3d0" };
   }
@@ -156,6 +159,15 @@ export interface OnboardingResult {
   moniker_count: number;
   tsr_documents: TsrDocumentRef[];
   steps_completed: string[];
+  fund_group_id?: string | null;
+  fund_group_name?: string | null;
+  template_id?: string | null;
+  template_name?: string | null;
+  stp_executed?: boolean;
+  tb_rows_ingested?: number;
+  holdings_ingested?: number;
+  cross_checks_passed?: number;
+  cross_checks_total?: number;
 }
 
 export interface BatchOnboardingResult {
@@ -171,6 +183,10 @@ export interface BatchOnboardingResult {
   total_statements: number;
   total_notes: number;
   total_tsr_documents: number;
+  fund_group_id?: string | null;
+  fund_group_name?: string | null;
+  template_id?: string | null;
+  template_name?: string | null;
   funds: OnboardingResult[];
 }
 
@@ -212,6 +228,7 @@ export interface DetectedFileSlice {
   size_bytes: number;
   sheet_names?: string[] | null;
   page_range?: number[] | null;
+  file_role?: string;
 }
 
 export interface DetectedBulkFund {
@@ -232,6 +249,10 @@ export interface DetectedBulkFund {
   estimated_statements: number;
   estimated_notes: number;
   files: DetectedFileSlice[];
+  has_trial_balance?: boolean;
+  has_holdings?: boolean;
+  stp_ready?: boolean;
+  detected_unit_scale?: string;
 }
 
 export interface EditableBulkFund extends DetectedBulkFund {

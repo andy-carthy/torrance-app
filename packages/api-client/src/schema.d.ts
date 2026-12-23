@@ -214,7 +214,7 @@ export interface paths {
         put?: never;
         /**
          * Execute Bulk Documents
-         * @description Launch an async batch onboarding job for 1–250 confirmed/overridden funds from a staged batch.
+         * @description Launch an async batch onboarding job for 1–250 confirmed/overridden funds with shared Client Group & Template.
          */
         post: operations["executeBulkDocuments"];
         delete?: never;
@@ -254,9 +254,29 @@ export interface paths {
         put?: never;
         /**
          * Inspect Bulk Documents
-         * @description Stage up to 350 files / ZIP archives, auto-pair & split multi-fund files, and auto-detect fund types.
+         * @description Stage up to 350 files / ZIP archives (incl. raw TB/Holdings CSV/Excel), auto-pair & detect fund types.
          */
         post: operations["inspectBulkDocuments"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/onboarding/documents/sample-stp-zip": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download Sample Stp Zip
+         * @description Download a ready-to-drop 3-fund ZIP (Trial Balance CSV + Holdings CSV + Word Footnotes).
+         */
+        get: operations["downloadSampleStpZip"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -715,12 +735,20 @@ export interface components {
             filing_purpose: string;
             /** Form Type */
             form_type: string;
+            /** Fund Group Id */
+            fund_group_id?: string | null;
+            /** Fund Group Name */
+            fund_group_name?: string | null;
             /** Funds */
             funds: components["schemas"]["OnboardingSummaryResponse"][];
             /** Is N1A Filer */
             is_n1a_filer: boolean;
             /** Registration Form */
             registration_form: string;
+            /** Template Id */
+            template_id?: string | null;
+            /** Template Name */
+            template_name?: string | null;
             /** Total Funds Onboarded */
             total_funds_onboarded: number;
             /** Total Notes */
@@ -835,10 +863,21 @@ export interface components {
         };
         /** BulkExecuteRequest */
         BulkExecuteRequest: {
+            /**
+             * Auto Create Group Template
+             * @default true
+             */
+            auto_create_group_template: boolean;
             /** Batch Id */
             batch_id: string;
+            /** Fund Group Id */
+            fund_group_id?: string | null;
             /** Funds */
             funds: components["schemas"]["ConfirmedBulkFundRequest"][];
+            /** New Fund Group Name */
+            new_fund_group_name?: string | null;
+            /** Template Id */
+            template_id?: string | null;
         };
         /** BulkInspectResponse */
         BulkInspectResponse: {
@@ -914,12 +953,22 @@ export interface components {
              */
             accounting_standard: string;
             /**
+             * Auto Create Group Template
+             * @default true
+             */
+            auto_create_group_template: boolean;
+            /**
              * Base Currency
              * @default USD
              */
             base_currency: string;
             /** Client Name */
             client_name?: string | null;
+            /**
+             * Detected Unit Scale
+             * @default EXACT
+             */
+            detected_unit_scale: string;
             /**
              * Document Purpose
              * @default ANNUAL_FINANCIALS
@@ -929,6 +978,8 @@ export interface components {
             files: components["schemas"]["ConfirmedFileSliceRequest"][];
             /** Fund Code */
             fund_code?: string | null;
+            /** Fund Group Id */
+            fund_group_id?: string | null;
             /** Fund Name */
             fund_name: string;
             /**
@@ -938,6 +989,8 @@ export interface components {
             fund_structure: string;
             /** Item Id */
             item_id: string;
+            /** New Fund Group Name */
+            new_fund_group_name?: string | null;
             /** @default FULL */
             publishing_mode: components["schemas"]["PublishingMode"];
             /**
@@ -947,11 +1000,15 @@ export interface components {
             regulatory_regime: string;
             /** Report Date */
             report_date?: string | null;
+            /** Template Id */
+            template_id?: string | null;
         };
         /** ConfirmedFileSliceRequest */
         ConfirmedFileSliceRequest: {
             /** File Id */
             file_id: string;
+            /** File Role */
+            file_role?: string | null;
             /** Page Range */
             page_range?: number[] | null;
             /** Sheet Names */
@@ -1004,6 +1061,11 @@ export interface components {
             client_name: string;
             /** Confidence */
             confidence: number;
+            /**
+             * Detected Unit Scale
+             * @default EXACT
+             */
+            detected_unit_scale: string;
             /** Document Purpose */
             document_purpose: string;
             /**
@@ -1024,6 +1086,16 @@ export interface components {
             fund_name: string;
             /** Fund Structure */
             fund_structure: string;
+            /**
+             * Has Holdings
+             * @default false
+             */
+            has_holdings: boolean;
+            /**
+             * Has Trial Balance
+             * @default false
+             */
+            has_trial_balance: boolean;
             /** Item Id */
             item_id: string;
             /** Needs Review */
@@ -1035,11 +1107,21 @@ export interface components {
             report_date?: string | null;
             /** Source Formats */
             source_formats?: string[];
+            /**
+             * Stp Ready
+             * @default false
+             */
+            stp_ready: boolean;
         };
         /** DetectedFileSliceItem */
         DetectedFileSliceItem: {
             /** File Id */
             file_id: string;
+            /**
+             * File Role
+             * @default FINANCIAL_REPORT
+             */
+            file_role: string;
             /** Filename */
             filename: string;
             /** Format Label */
@@ -1547,6 +1629,16 @@ export interface components {
         /** OnboardingSummaryResponse */
         OnboardingSummaryResponse: {
             /**
+             * Cross Checks Passed
+             * @default 0
+             */
+            cross_checks_passed: number;
+            /**
+             * Cross Checks Total
+             * @default 0
+             */
+            cross_checks_total: number;
+            /**
              * Document Id
              * Format: uuid
              */
@@ -1556,6 +1648,10 @@ export interface components {
             form_type: string;
             /** Fund Code */
             fund_code: string;
+            /** Fund Group Id */
+            fund_group_id?: string | null;
+            /** Fund Group Name */
+            fund_group_name?: string | null;
             /**
              * Fund Id
              * Format: uuid
@@ -1565,6 +1661,11 @@ export interface components {
             fund_name: string;
             /** Fund Structure */
             fund_structure?: string | null;
+            /**
+             * Holdings Ingested
+             * @default 0
+             */
+            holdings_ingested: number;
             /** Lifecycle Status */
             lifecycle_status: string;
             /** Moniker Count */
@@ -1589,10 +1690,24 @@ export interface components {
             /** Steps Completed */
             steps_completed: string[];
             /**
+             * Stp Executed
+             * @default false
+             */
+            stp_executed: boolean;
+            /**
              * Style Library Id
              * Format: uuid
              */
             style_library_id: string;
+            /**
+             * Tb Rows Ingested
+             * @default 0
+             */
+            tb_rows_ingested: number;
+            /** Template Id */
+            template_id?: string | null;
+            /** Template Name */
+            template_name?: string | null;
             /** Tsr Documents */
             tsr_documents?: components["schemas"]["TsrDocumentRef"][];
         };
@@ -1919,6 +2034,11 @@ export interface components {
             /** Accession Number */
             accession_number?: string | null;
             /**
+             * Auto Create Group Template
+             * @default true
+             */
+            auto_create_group_template: boolean;
+            /**
              * Build Tsr Per Class
              * @default true
              */
@@ -1927,8 +2047,14 @@ export interface components {
             cik: string;
             /** @default N_CSR */
             filing_category: components["schemas"]["SecFilingCategory"];
+            /** Fund Group Id */
+            fund_group_id?: string | null;
             /** Fund Indices */
             fund_indices?: number[] | null;
+            /** New Fund Group Name */
+            new_fund_group_name?: string | null;
+            /** Template Id */
+            template_id?: string | null;
         };
         /**
          * SecFilingCategory
@@ -1958,6 +2084,11 @@ export interface components {
             /** Accession Number */
             accession_number?: string | null;
             /**
+             * Auto Create Group Template
+             * @default true
+             */
+            auto_create_group_template: boolean;
+            /**
              * Build Tsr Per Class
              * @default true
              */
@@ -1966,11 +2097,17 @@ export interface components {
             cik: string;
             /** @default N_CSR */
             filing_category: components["schemas"]["SecFilingCategory"];
+            /** Fund Group Id */
+            fund_group_id?: string | null;
             /**
              * Fund Section Index
              * @default 0
              */
             fund_section_index: number;
+            /** New Fund Group Name */
+            new_fund_group_name?: string | null;
+            /** Template Id */
+            template_id?: string | null;
         };
         /** SecInspectResponse */
         SecInspectResponse: {
@@ -2765,6 +2902,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    downloadSampleStpZip: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
         };

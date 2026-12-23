@@ -19,7 +19,17 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import httpx
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    Response,
+    UploadFile,
+    status,
+)
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -34,6 +44,12 @@ from app.engines.document_parser import (
     SUPPORTED_UPLOAD_EXTENSIONS,
     UploadedFilePayload,
     parse_uploaded_documents,
+)
+from app.engines.onboarding_stp_bridge import (
+    build_sample_stp_zip_bytes,
+    ensure_fund_group_and_template,
+    ingest_and_run_stp_during_onboarding,
+    split_raw_stp_payloads,
 )
 from app.engines.sec_edgar import (
     CURATED_SAMPLE_CIKS,
@@ -156,6 +172,10 @@ class SecImportRequest(BaseModel):
     accession_number: str | None = None
     fund_section_index: int = Field(default=0, ge=0, le=50)
     build_tsr_per_class: bool = True
+    fund_group_id: UUID | None = None
+    new_fund_group_name: str | None = None
+    template_id: UUID | None = None
+    auto_create_group_template: bool = True
 
 
 class SecBatchImportRequest(BaseModel):
@@ -164,6 +184,10 @@ class SecBatchImportRequest(BaseModel):
     accession_number: str | None = None
     fund_indices: list[int] | None = None
     build_tsr_per_class: bool = True
+    fund_group_id: UUID | None = None
+    new_fund_group_name: str | None = None
+    template_id: UUID | None = None
+    auto_create_group_template: bool = True
 
 
 class TsrDocumentRef(BaseModel):
@@ -193,6 +217,15 @@ class OnboardingSummaryResponse(BaseModel):
     moniker_count: int
     tsr_documents: list[TsrDocumentRef] = Field(default_factory=list)
     steps_completed: list[str]
+    fund_group_id: UUID | None = None
+    fund_group_name: str | None = None
+    template_id: UUID | None = None
+    template_name: str | None = None
+    stp_executed: bool = False
+    tb_rows_ingested: int = 0
+    holdings_ingested: int = 0
+    cross_checks_passed: int = 0
+    cross_checks_total: int = 0
 
 
 class BatchOnboardingSummaryResponse(BaseModel):
@@ -208,6 +241,10 @@ class BatchOnboardingSummaryResponse(BaseModel):
     total_statements: int
     total_notes: int
     total_tsr_documents: int
+    fund_group_id: UUID | None = None
+    fund_group_name: str | None = None
+    template_id: UUID | None = None
+    template_name: str | None = None
     funds: list[OnboardingSummaryResponse]
 
 
@@ -247,6 +284,7 @@ UPLOAD_CONTENT_TYPES: dict[str, str] = {
     ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     ".xlsm": "application/vnd.ms-excel.sheet.macroEnabled.12",
+    ".csv": "text/csv",
 }
 
 
@@ -442,6 +480,10 @@ async def _persist_imported_filing(
     registration_form: str = "UNKNOWN",
     discovered: list[DiscoveredFundSection] | None = None,
     skip_storage_upload: bool = False,
+    fund_group_id: UUID | None = None,
+    new_fund_group_name: str | None = None,
+    template_id: UUID | None = None,
+    auto_create_group_template: bool = True,
 ) -> OnboardingSummaryResponse:
     effective_date = report_date or filing_date or date.today()
     period_label = effective_date.strftime("%B %d, %Y")
@@ -459,6 +501,32 @@ async def _persist_imported_filing(
     )
     resolved_fund_name = (parsed.selected_fund_name or entity_name).strip()
     is_multi_fund = len(parsed.discovered_funds) > 1
+
+    # Detect scale from harvested statement subtitles for auto-template seeding
+    detected_scale = "EXACT"
+    for st in parsed.statements:
+        sub = (st.subtitle or "").lower()
+        if "million" in sub:
+            detected_scale = "MILLIONS"
+            break
+        if "thousand" in sub:
+            detected_scale = "THOUSANDS"
+            break
+
+    fund_group, bound_tpl = await ensure_fund_group_and_template(
+        session,
+        principal=principal,
+        client_name=entity_name,
+        group_name=new_fund_group_name or f"{entity_name} Trust",
+        regime="US_1940_ACT",
+        accounting_standard="US_GAAP_ASC946",
+        fund_group_id=fund_group_id,
+        new_fund_group_name=new_fund_group_name,
+        template_id=template_id,
+        auto_create_group_template=auto_create_group_template,
+        detected_unit_scale=detected_scale,
+        style_tokens=parsed.style_tokens,
+    )
 
     # 1. Archive immutable raw filing in S3-compatible object storage (once per accession in batch)
     storage_key = tenant_object_key(
@@ -486,10 +554,12 @@ async def _persist_imported_filing(
             publishing_mode=PublishingMode.FULL.value,
             base_currency="USD",
             net_assets=quantize_money(parsed.detected_net_assets or Decimal("0.0000")),
+            fund_group_id=fund_group.id,
         )
         session.add(fund)
         await session.flush()
     else:
+        fund.fund_group_id = fund_group.id
         if resolved_fund_name and fund.name != resolved_fund_name:
             fund.name = resolved_fund_name
         if parsed.detected_net_assets and parsed.detected_net_assets > Decimal("0"):
@@ -715,6 +785,10 @@ async def _persist_imported_filing(
         moniker_count=len(parsed.monikers),
         tsr_documents=tsr_refs,
         steps_completed=steps,
+        fund_group_id=fund_group.id,
+        fund_group_name=fund_group.group_name,
+        template_id=bound_tpl.id if bound_tpl else None,
+        template_name=bound_tpl.name if bound_tpl else None,
     )
 
 
@@ -968,9 +1042,14 @@ async def import_sec_filing_batch(
             registration_form=reg_form,
             discovered=discovered,
             skip_storage_upload=(pos_idx > 0),
+            fund_group_id=body.fund_group_id,
+            new_fund_group_name=body.new_fund_group_name,
+            template_id=body.template_id,
+            auto_create_group_template=body.auto_create_group_template,
         )
         results.append(res)
 
+    first = results[0] if results else None
     return BatchOnboardingSummaryResponse(
         cik=profile.cik,
         entity_name=profile.entity_name,
@@ -984,6 +1063,10 @@ async def import_sec_filing_batch(
         total_statements=sum(r.statement_count for r in results),
         total_notes=sum(r.note_count for r in results),
         total_tsr_documents=sum(len(r.tsr_documents) for r in results),
+        fund_group_id=first.fund_group_id if first else None,
+        fund_group_name=first.fund_group_name if first else None,
+        template_id=first.template_id if first else None,
+        template_name=first.template_name if first else None,
         funds=results,
     )
 
@@ -1065,6 +1148,10 @@ async def import_sec_filing(
         fund_section_index=body.fund_section_index,
         build_tsr=build_tsr,
         registration_form=reg_form,
+        fund_group_id=body.fund_group_id,
+        new_fund_group_name=body.new_fund_group_name,
+        template_id=body.template_id,
+        auto_create_group_template=body.auto_create_group_template,
     )
 
 
@@ -1142,8 +1229,14 @@ async def _persist_uploaded_fund_bundle(
     payloads: list[UploadedFilePayload],
     archive_files: bool = True,
     prestored_files: list[dict[str, Any]] | None = None,
+    fund_group_id: UUID | None = None,
+    new_fund_group_name: str | None = None,
+    template_id: UUID | None = None,
+    auto_create_group_template: bool = True,
+    detected_unit_scale: str = "EXACT",
+    explicit_file_roles: dict[str, str] | None = None,
 ) -> OnboardingSummaryResponse:
-    """Shared persistence pipeline for single-fund and bulk 100+ fund uploaded document onboarding."""
+    """Shared persistence pipeline for single-fund and bulk 100+ fund uploaded document & raw STP onboarding."""
     clean_fund_name = fund_name.strip()
     if not clean_fund_name:
         raise ValueError("Fund legal name is required.")
@@ -1173,16 +1266,51 @@ async def _persist_uploaded_fund_bundle(
     period_label = effective_date.strftime("%B %d, %Y")
     period_start = date(effective_date.year, 1, 1)
 
-    parsed = await asyncio.to_thread(
-        parse_uploaded_documents,
-        payloads,
-        fund_name=clean_fund_name,
+    # Split raw TB / Holdings feeds from formatted PDF/Word/Excel financial reports
+    tb_payloads, holdings_payloads, doc_payloads = split_raw_stp_payloads(
+        payloads, explicit_roles=explicit_file_roles
+    )
+    has_raw_stp = bool(tb_payloads or holdings_payloads)
+
+    parsed = None
+    if doc_payloads:
+        parsed = await asyncio.to_thread(
+            parse_uploaded_documents,
+            doc_payloads,
+            fund_name=clean_fund_name,
+            client_name=clean_sponsor,
+            period_label=period_label,
+            fund_structure=clean_structure,
+            regulatory_regime=regime_label,
+            accounting_standard=clean_accounting,
+            base_currency=clean_currency,
+        )
+
+    # 0. Resolve or auto-create Segregated Client / Fund Group & Multi-Tier Template
+    inferred_scale = detected_unit_scale
+    if parsed is not None and inferred_scale == "EXACT":
+        for ps in parsed.statements:
+            sub = (ps.statement.subtitle or "").lower()
+            if "million" in sub:
+                inferred_scale = "MILLIONS"
+                break
+            if "thousand" in sub:
+                inferred_scale = "THOUSANDS"
+                break
+
+    fund_group, bound_tpl = await ensure_fund_group_and_template(
+        session,
+        principal=principal,
         client_name=clean_sponsor,
-        period_label=period_label,
-        fund_structure=clean_structure,
-        regulatory_regime=regime_label,
+        group_name=new_fund_group_name or f"{clean_sponsor} Complex",
+        regime=regime_key,
         accounting_standard=clean_accounting,
-        base_currency=clean_currency,
+        fund_group_id=fund_group_id,
+        new_fund_group_name=new_fund_group_name,
+        template_id=template_id,
+        auto_create_group_template=auto_create_group_template,
+        detected_unit_scale=inferred_scale,
+        style_tokens=parsed.style_tokens if parsed is not None else None,
     )
 
     # 1. Create or reuse ref.funds anchor (no SEC CIK required)
@@ -1190,30 +1318,39 @@ async def _persist_uploaded_fund_bundle(
     fund = (
         await session.execute(select(Fund).where(Fund.fund_code == resolved_code))
     ).scalar_one_or_none()
+    detected_nav = parsed.detected_net_assets if parsed is not None else None
     if fund is None:
         fund = Fund(
             tenant_id=principal.tenant_id,
             fund_code=resolved_code,
             name=clean_fund_name,
             client_name=clean_sponsor,
-            series=regime_badge,
+            series=fund_group.group_name,
             fund_type=clean_structure,
-            lifecycle_status=FundLifecycleStatus.CONFIGURING.value,
+            lifecycle_status=(
+                FundLifecycleStatus.LIVE.value
+                if has_raw_stp
+                else FundLifecycleStatus.CONFIGURING.value
+            ),
             publishing_mode=publishing_mode.value,
             base_currency=clean_currency,
-            net_assets=quantize_money(parsed.detected_net_assets or Decimal("0.0000")),
+            net_assets=quantize_money(detected_nav or Decimal("0.0000")),
+            fund_group_id=fund_group.id,
         )
         session.add(fund)
         await session.flush()
     else:
         fund.name = clean_fund_name
         fund.client_name = clean_sponsor
-        fund.series = regime_badge
+        fund.series = fund_group.group_name
         fund.fund_type = clean_structure
         fund.publishing_mode = publishing_mode.value
         fund.base_currency = clean_currency
-        if parsed.detected_net_assets and parsed.detected_net_assets > Decimal("0"):
-            fund.net_assets = quantize_money(parsed.detected_net_assets)
+        fund.fund_group_id = fund_group.id
+        if has_raw_stp:
+            fund.lifecycle_status = FundLifecycleStatus.LIVE.value
+        if detected_nav and detected_nav > Decimal("0"):
+            fund.net_assets = quantize_money(detected_nav)
 
     # 2. Archive immutable uploaded source files in object storage (unless already archived in staging)
     stored_files: list[dict[str, Any]] = list(prestored_files or [])
@@ -1261,91 +1398,121 @@ async def _persist_uploaded_fund_bundle(
         await session.flush()
 
     # 4. Persist extracted Style Library
+    style_tokens_src = parsed.style_tokens if parsed is not None else {
+        "font_family": "Liberation Sans",
+        "primary_color": "#0f2942",
+        "accent_color": "#4f46e5",
+        "table_header_bg": "#0f2942",
+        "table_header_text": "#ffffff",
+        "table_stripe_bg": "#f8fafc",
+        "base_font_pt": 9.5,
+        "margin_in": 0.75,
+    }
     style_lib = StyleLibrary(
         tenant_id=principal.tenant_id,
         name=f"{clean_fund_name} — {purpose_short} Style",
         is_default=False,
-        tokens_json=parsed.style_tokens,
+        tokens_json=style_tokens_src,
         source_sec_filing_id=None,
     )
     session.add(style_lib)
     await session.flush()
 
-    # 5. Persist extracted Financial Statements & Lines
+    # 5. Persist extracted Financial Statements (if static docs & no raw STP replacing them)
     created_stmt_ids: list[str] = []
-    for s_idx, ps in enumerate(parsed.statements):
-        stmt = ps.statement
-        db_stmt = Statement(
-            tenant_id=principal.tenant_id,
-            fund_id=fund.id,
-            period_id=period.id,
-            sec_filing_id=None,
-            statement_type=stmt.statement_type.value,
-            title=stmt.title,
-            subtitle=stmt.subtitle,
-            source_type=ps.source_type.value,
-            columns_json=stmt.columns,
-            display_order=s_idx,
-        )
-        session.add(db_stmt)
-        await session.flush()
-        created_stmt_ids.append(str(db_stmt.id))
-
-        for line in stmt.lines:
-            session.add(
-                StatementLine(
-                    tenant_id=principal.tenant_id,
-                    statement_id=db_stmt.id,
-                    row_order=line.row_order,
-                    row_type=line.row_type.value,
-                    indent_level=line.indent_level,
-                    label=line.label,
-                    primary_amount=line.primary_amount,
-                    values_json=line.values,
-                    source_lineage_json=line.source_lineage,
-                )
+    if parsed is not None and not has_raw_stp:
+        for s_idx, ps in enumerate(parsed.statements):
+            stmt = ps.statement
+            db_stmt = Statement(
+                tenant_id=principal.tenant_id,
+                fund_id=fund.id,
+                period_id=period.id,
+                sec_filing_id=None,
+                statement_type=stmt.statement_type.value,
+                title=stmt.title,
+                subtitle=stmt.subtitle,
+                source_type=ps.source_type.value,
+                columns_json=stmt.columns,
+                display_order=s_idx,
             )
+            session.add(db_stmt)
+            await session.flush()
+            created_stmt_ids.append(str(db_stmt.id))
 
-    # 6. Persist extracted Notes Library
+            for line in stmt.lines:
+                session.add(
+                    StatementLine(
+                        tenant_id=principal.tenant_id,
+                        statement_id=db_stmt.id,
+                        row_order=line.row_order,
+                        row_type=line.row_type.value,
+                        indent_level=line.indent_level,
+                        label=line.label,
+                        primary_amount=line.primary_amount,
+                        values_json=line.values,
+                        source_lineage_json=line.source_lineage,
+                    )
+                )
+
+    # 6. Persist extracted Notes Library (from paired Word/PDF disclosures!)
     created_note_ids: list[str] = []
-    for n_idx, note in enumerate(parsed.notes):
-        db_note = SidewinderNote(
-            tenant_id=principal.tenant_id,
-            fund_id=fund.id,
-            sec_filing_id=None,
-            note_key=note.note_key,
-            title=note.title,
-            category=note.category,
-            display_order=n_idx,
-            body_template=note.body_template,
-            detected_monikers_json=note.detected_monikers,
-        )
-        session.add(db_note)
-        await session.flush()
-        created_note_ids.append(str(db_note.id))
+    if parsed is not None:
+        for n_idx, note in enumerate(parsed.notes):
+            db_note = SidewinderNote(
+                tenant_id=principal.tenant_id,
+                fund_id=fund.id,
+                sec_filing_id=None,
+                note_key=note.note_key,
+                title=note.title,
+                category=note.category,
+                display_order=n_idx,
+                body_template=note.body_template,
+                detected_monikers_json=note.detected_monikers,
+            )
+            session.add(db_note)
+            await session.flush()
+            created_note_ids.append(str(db_note.id))
 
-    # 7. Assemble Canonical Sidewinder Document IR
+    source_formats = sorted(
+        set(
+            (parsed.source_formats if parsed is not None else [])
+            + (["CSV"] if any(Path(p.filename).suffix.lower() == ".csv" for p in payloads) else [])
+            + (
+                ["EXCEL"]
+                if any(Path(p.filename).suffix.lower() in (".xlsx", ".xlsm") for p in payloads)
+                else []
+            )
+        )
+    )
+    format_summary = " + ".join(source_formats) if source_formats else "UPLOAD"
+
+    # 7. Assemble Canonical Sidewinder Document IR (then run live STP if raw TB/Holdings were uploaded!)
     doc_type = (
         SidewinderDocumentType.PROSPECTUS
         if purpose_key == "OFFERING_DOC"
         else SidewinderDocumentType.FINANCIAL_STATEMENTS
     )
-    format_summary = " + ".join(parsed.source_formats) if parsed.source_formats else "UPLOAD"
-    doc_title = f"{purpose_title} ({format_summary})"
+    doc_title = (
+        f"{clean_fund_name} — Live STP Financial Statements & Notes"
+        if has_raw_stp
+        else f"{purpose_title} ({format_summary})"
+    )
     ir_payload: dict[str, Any] = {
         "version": "1.0",
-        "source": "document_upload",
-        "sec_form": purpose_short,
+        "source": "stp_onboarding" if has_raw_stp else "document_upload",
+        "sec_form": None if has_raw_stp else purpose_short,
         "registration_form": regime_badge,
         "regulatory_regime": regime_key,
         "regulatory_regime_label": regime_label,
         "fund_structure": clean_structure,
         "accounting_standard": clean_accounting,
         "document_purpose": purpose_key,
-        "source_formats": parsed.source_formats,
+        "source_formats": source_formats,
         "uploaded_files": stored_files,
         "statement_ids": created_stmt_ids,
         "note_ids": created_note_ids,
+        "stp_template_id": str(bound_tpl.id) if bound_tpl else None,
+        "stp_template_name": bound_tpl.name if bound_tpl else None,
     }
     doc = await _upsert_sidewinder_document(
         session,
@@ -1356,9 +1523,41 @@ async def _persist_uploaded_fund_bundle(
         sec_filing_id=None,
         title=doc_title,
         document_type=doc_type,
-        moniker_values=parsed.monikers,
+        moniker_values=dict(parsed.monikers) if parsed is not None else {},
         ir_payload=ir_payload,
     )
+
+    stp_executed = False
+    tb_rows_ingested = 0
+    holdings_ingested = 0
+    cc_passed = 0
+    cc_total = 0
+    final_stmt_count = len(created_stmt_ids)
+    final_note_count = len(created_note_ids)
+    final_moniker_count = len(parsed.monikers) if parsed is not None else 0
+    final_doc_id = doc.id
+
+    if has_raw_stp:
+        is_priv_lp = regime_key != "SEC_REGISTERED"
+        stp_summary, tb_rows_ingested, holdings_ingested = await ingest_and_run_stp_during_onboarding(
+            session,
+            fund=fund,
+            period=period,
+            principal=principal,
+            tb_payloads=tb_payloads,
+            holdings_payloads=holdings_payloads,
+            is_private_lp=is_priv_lp,
+        )
+        stp_executed = True
+        final_stmt_count = stp_summary.statements_generated
+        cc_passed = stp_summary.cross_checks_passed
+        cc_total = stp_summary.cross_checks_total
+        if stp_summary.primary_document_id:
+            final_doc_id = stp_summary.primary_document_id
+        refreshed_doc = await session.get(SidewinderDocument, final_doc_id)
+        if refreshed_doc is not None:
+            final_moniker_count = len(refreshed_doc.moniker_values_json or {})
+            final_note_count = len((refreshed_doc.ir_json or {}).get("note_ids") or [])
 
     await record_audit_event(
         session,
@@ -1367,32 +1566,46 @@ async def _persist_uploaded_fund_bundle(
         actor_role=principal.role.value,
         action="onboarding.documents_imported",
         target_type="sidewinder_document",
-        target_id=str(doc.id),
+        target_id=str(final_doc_id),
         payload={
             "fund_id": str(fund.id),
             "fund_code": fund.fund_code,
             "fund_name": fund.name,
+            "fund_group_id": str(fund_group.id),
+            "template_id": str(bound_tpl.id) if bound_tpl else None,
+            "stp_executed": stp_executed,
+            "tb_rows_ingested": tb_rows_ingested,
+            "holdings_ingested": holdings_ingested,
             "regulatory_regime": regime_key,
             "fund_structure": clean_structure,
-            "document_purpose": purpose_key,
-            "accounting_standard": clean_accounting,
-            "base_currency": clean_currency,
-            "publishing_mode": publishing_mode.value,
-            "source_formats": parsed.source_formats,
+            "source_formats": source_formats,
             "files": [f["filename"] for f in stored_files],
-            "statements": len(created_stmt_ids),
-            "notes": len(created_note_ids),
+            "statements": final_stmt_count,
+            "notes": final_note_count,
         },
     )
 
     steps = [
         f"Uploaded {len(payloads)} source file{'s' if len(payloads) != 1 else ''} ({format_summary})",
-        "Archived raw source files to immutable object storage",
+        f"Assigned segregated Client Group '{fund_group.group_name}' ({fund_group.isolation_namespace})",
+        f"Bound Multi-Tier Template '{bound_tpl.name}'" if bound_tpl else "Applied Global GAAP baseline",
         f"Onboarded {clean_structure} fund '{fund.name}' ({fund.fund_code} · {regime_badge})",
-        f"Extracted {len(created_stmt_ids)} financial statement/schedule tables",
-        f"Analyzed {len(created_note_ids)} structured Notes & {len(parsed.monikers)} monikers",
-        "Compiled Style Library & Sidewinder Document IR",
     ]
+    if stp_executed:
+        steps.extend(
+            [
+                f"Ingested {tb_rows_ingested} raw GL rows & {holdings_ingested} holdings into raw.*",
+                f"Executed live STP: {final_stmt_count} statements, {cc_passed}/{cc_total} cross-checks passed, {final_moniker_count} live monikers",
+            ]
+        )
+    else:
+        steps.extend(
+            [
+                f"Extracted {final_stmt_count} financial statement/schedule tables",
+                f"Analyzed {final_note_count} structured Notes & {final_moniker_count} monikers",
+            ]
+        )
+    steps.append("Compiled Style Library & Sidewinder Document IR")
 
     return OnboardingSummaryResponse(
         fund_id=fund.id,
@@ -1402,18 +1615,27 @@ async def _persist_uploaded_fund_bundle(
         period_id=period.id,
         period_label=period.period_label,
         sec_filing_id=None,
-        form_type=purpose_short,
+        form_type="Live STP" if stp_executed else purpose_short,
         filing_category=None,
         regulatory_regime=regime_badge,
         fund_structure=clean_structure,
-        source_formats=parsed.source_formats,
-        document_id=doc.id,
+        source_formats=source_formats,
+        document_id=final_doc_id,
         style_library_id=style_lib.id,
-        statement_count=len(created_stmt_ids),
-        note_count=len(created_note_ids),
-        moniker_count=len(parsed.monikers),
+        statement_count=final_stmt_count,
+        note_count=final_note_count,
+        moniker_count=final_moniker_count,
         tsr_documents=[],
         steps_completed=steps,
+        fund_group_id=fund_group.id,
+        fund_group_name=fund_group.group_name,
+        template_id=bound_tpl.id if bound_tpl else None,
+        template_name=bound_tpl.name if bound_tpl else None,
+        stp_executed=stp_executed,
+        tb_rows_ingested=tb_rows_ingested,
+        holdings_ingested=holdings_ingested,
+        cross_checks_passed=cc_passed,
+        cross_checks_total=cc_total,
     )
 
 
@@ -1508,6 +1730,7 @@ class DetectedFileSliceItem(BaseModel):
     size_bytes: int
     sheet_names: list[str] | None = None
     page_range: list[int] | None = None
+    file_role: str = "FINANCIAL_REPORT"
 
 
 class DetectedBulkFundItem(BaseModel):
@@ -1528,6 +1751,10 @@ class DetectedBulkFundItem(BaseModel):
     estimated_statements: int = 0
     estimated_notes: int = 0
     files: list[DetectedFileSliceItem] = Field(default_factory=list)
+    has_trial_balance: bool = False
+    has_holdings: bool = False
+    stp_ready: bool = False
+    detected_unit_scale: str = "EXACT"
 
 
 class BulkInspectResponse(BaseModel):
@@ -1543,6 +1770,7 @@ class ConfirmedFileSliceRequest(BaseModel):
     file_id: str = Field(min_length=1, max_length=64)
     sheet_names: list[str] | None = None
     page_range: list[int] | None = None
+    file_role: str | None = None
 
 
 class ConfirmedBulkFundRequest(BaseModel):
@@ -1557,11 +1785,20 @@ class ConfirmedBulkFundRequest(BaseModel):
     base_currency: str = "USD"
     publishing_mode: PublishingMode = PublishingMode.FULL
     report_date: date | None = None
+    detected_unit_scale: str = "EXACT"
+    fund_group_id: UUID | None = None
+    new_fund_group_name: str | None = None
+    template_id: UUID | None = None
+    auto_create_group_template: bool = True
     files: list[ConfirmedFileSliceRequest] = Field(min_length=1)
 
 
 class BulkExecuteRequest(BaseModel):
     batch_id: str = Field(min_length=1, max_length=64)
+    fund_group_id: UUID | None = None
+    new_fund_group_name: str | None = None
+    template_id: UUID | None = None
+    auto_create_group_template: bool = True
     funds: list[ConfirmedBulkFundRequest] = Field(min_length=1, max_length=250)
 
 
@@ -1669,6 +1906,7 @@ async def _run_bulk_onboarding_job(
             try:
                 payloads: list[UploadedFilePayload] = []
                 prestored: list[dict[str, Any]] = []
+                explicit_roles: dict[str, str] = {}
                 for f_slice in spec.files:
                     meta = manifest.get(f_slice.file_id)
                     if meta is None:
@@ -1687,6 +1925,8 @@ async def _run_bulk_onboarding_job(
                             page_range=pg_range,
                         )
                     )
+                    if f_slice.file_role:
+                        explicit_roles[meta["filename"]] = f_slice.file_role
                     prestored.append(
                         {
                             "filename": meta["filename"],
@@ -1714,6 +1954,12 @@ async def _run_bulk_onboarding_job(
                         payloads=payloads,
                         archive_files=False,
                         prestored_files=prestored,
+                        fund_group_id=spec.fund_group_id,
+                        new_fund_group_name=spec.new_fund_group_name,
+                        template_id=spec.template_id,
+                        auto_create_group_template=spec.auto_create_group_template,
+                        detected_unit_scale=spec.detected_unit_scale,
+                        explicit_file_roles=explicit_roles,
                     )
 
                 item_state.status = "COMPLETED"
@@ -1728,6 +1974,22 @@ async def _run_bulk_onboarding_job(
     await asyncio.gather(*(_process_one(spec) for spec in specs))
     _recompute_job_totals(job, mark_finished=True)
     _save_job_snapshot(storage, principal.tenant_id, job)
+
+
+@router.get(
+    "/documents/sample-stp-zip",
+    operation_id="downloadSampleStpZip",
+)
+async def download_sample_stp_zip(
+    _principal: AuthenticatedPrincipal = Depends(get_current_principal),
+) -> Response:
+    """Download a ready-to-drop 3-fund ZIP (Trial Balance CSV + Holdings CSV + Word Footnotes)."""
+    zip_bytes = await asyncio.to_thread(build_sample_stp_zip_bytes)
+    return Response(
+        content=zip_bytes,
+        media_type="application/zip",
+        headers={"Content-Disposition": 'attachment; filename="kestrel_credit_3_funds_stp.zip"'},
+    )
 
 
 @router.post(
@@ -1745,11 +2007,11 @@ async def inspect_bulk_documents(
     ),
     storage: StorageAdapter = Depends(get_storage_adapter),
 ) -> BulkInspectResponse:
-    """Stage up to 350 files / ZIP archives, auto-pair & split multi-fund files, and auto-detect fund types."""
+    """Stage up to 350 files / ZIP archives (incl. raw TB/Holdings CSV/Excel), auto-pair & detect fund types."""
     if not files:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="Upload at least one PDF, Word (.docx), Excel (.xlsx/.xlsm), or ZIP archive.",
+            detail="Upload at least one PDF, Word (.docx), Excel (.xlsx/.xlsm), CSV, or ZIP archive.",
         )
 
     raw_uploads: list[tuple[str, bytes]] = []
@@ -1769,7 +2031,7 @@ async def inspect_bulk_documents(
         detail = (
             inspection.warnings[0]
             if inspection.warnings
-            else "No supported PDF, Word (.docx), or Excel (.xlsx/.xlsm) files found."
+            else "No supported PDF, Word (.docx), Excel (.xlsx/.xlsm), or CSV files found."
         )
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -1826,6 +2088,10 @@ async def inspect_bulk_documents(
             source_formats=f.source_formats,
             estimated_statements=f.estimated_statements,
             estimated_notes=f.estimated_notes,
+            has_trial_balance=f.has_trial_balance,
+            has_holdings=f.has_holdings,
+            stp_ready=f.stp_ready,
+            detected_unit_scale=f.detected_unit_scale,
             files=[
                 DetectedFileSliceItem(
                     file_id=fs.file_id,
@@ -1834,6 +2100,7 @@ async def inspect_bulk_documents(
                     size_bytes=fs.size_bytes,
                     sheet_names=fs.sheet_names,
                     page_range=list(fs.page_range) if fs.page_range else None,
+                    file_role=fs.file_role,
                 )
                 for fs in f.files
             ],
@@ -1862,9 +2129,10 @@ async def execute_bulk_documents(
     principal: AuthenticatedPrincipal = Depends(
         require_roles(UserRole.ADMIN, UserRole.CONTROLLER, UserRole.PREPARER)
     ),
+    session: AsyncSession = Depends(get_db_session),
     storage: StorageAdapter = Depends(get_storage_adapter),
 ) -> BulkJobStatusResponse:
-    """Launch an async batch onboarding job for 1–250 confirmed/overridden funds from a staged batch."""
+    """Launch an async batch onboarding job for 1–250 confirmed/overridden funds with shared Client Group & Template."""
     manifest_key = tenant_object_key(
         principal.tenant_id, f"staging/{body.batch_id}", "manifest.json"
     )
@@ -1876,6 +2144,38 @@ async def execute_bulk_documents(
             detail="Staged upload batch not found or expired. Please re-upload your files.",
         ) from exc
 
+    # Resolve/create the shared Client Group & Template ONCE upfront so 100 concurrent workers have zero race conditions
+    first_spec = body.funds[0]
+    shared_group, shared_tpl = await ensure_fund_group_and_template(
+        session,
+        principal=principal,
+        client_name=first_spec.client_name or first_spec.fund_name,
+        group_name=body.new_fund_group_name
+        or first_spec.new_fund_group_name
+        or f"{first_spec.client_name or first_spec.fund_name} Complex",
+        regime=first_spec.regulatory_regime,
+        accounting_standard=first_spec.accounting_standard,
+        fund_group_id=body.fund_group_id or first_spec.fund_group_id,
+        new_fund_group_name=body.new_fund_group_name or first_spec.new_fund_group_name,
+        template_id=body.template_id or first_spec.template_id,
+        auto_create_group_template=body.auto_create_group_template,
+        detected_unit_scale=first_spec.detected_unit_scale,
+    )
+    await session.commit()
+
+    # Apply resolved shared group & template defaults onto every fund spec in the batch
+    normalized_specs: list[ConfirmedBulkFundRequest] = []
+    for sp in body.funds:
+        normalized_specs.append(
+            sp.model_copy(
+                update={
+                    "fund_group_id": sp.fund_group_id or shared_group.id,
+                    "template_id": sp.template_id or (shared_tpl.id if shared_tpl else None),
+                    "auto_create_group_template": body.auto_create_group_template,
+                }
+            )
+        )
+
     manifest: dict[str, dict[str, Any]] = json.loads(manifest_raw.decode("utf-8"))
     job_id = uuid4().hex[:14]
 
@@ -1883,7 +2183,7 @@ async def execute_bulk_documents(
         job_id=job_id,
         batch_id=body.batch_id,
         status="RUNNING",
-        total_funds=len(body.funds),
+        total_funds=len(normalized_specs),
         completed_funds=0,
         failed_funds=0,
         total_statements=0,
@@ -1901,16 +2201,16 @@ async def execute_bulk_documents(
                 )[1],
                 status="QUEUED",
             )
-            for f in body.funds
+            for f in normalized_specs
         ],
     )
-    _BULK_JOB_RETRY_SPECS[job_id] = {f.item_id: f for f in body.funds}
+    _BULK_JOB_RETRY_SPECS[job_id] = {f.item_id: f for f in normalized_specs}
     _save_job_snapshot(storage, principal.tenant_id, job)
 
     task = asyncio.create_task(
         _run_bulk_onboarding_job(
             job=job,
-            specs=body.funds,
+            specs=normalized_specs,
             manifest=manifest,
             principal=principal,
             storage=storage,
