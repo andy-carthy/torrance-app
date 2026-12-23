@@ -36,6 +36,14 @@ class Settings(BaseSettings):
     s3_secret_access_key: str = "torrance_s3_secret"
     s3_bucket: str = "torrance-artifacts"
 
+    # SEC EDGAR (SEC requires a descriptive User-Agent with contact email)
+    sec_edgar_user_agent: str = "TorrancePlatform/0.1 (andycarthy@gmail.com)"
+
+    # Seed admin user (override SEED_ADMIN_PASSWORD in .env for custom local password)
+    seed_admin_email: str = "andycarthy@gmail.com"
+    seed_admin_name: str = "Andy Carthy"
+    seed_admin_password: str = "Torrance2026!"
+
     @property
     def cors_origin_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]

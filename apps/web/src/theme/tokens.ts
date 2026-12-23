@@ -94,5 +94,6 @@ export const GLOBAL_CSS = `
     .flash-purple { animation: flashPurple 0.8s ease forwards; }
     .count-down { animation: countDown 0.6s ease forwards; }
     .flash-yellow { animation: flashYellow 0.8s ease forwards; }
-}`;
+    .sidewinder-page svg { width: 100%; height: auto; display: block; }
+`;
 

@@ -13,6 +13,7 @@ from sqlalchemy import (
     String,
     UniqueConstraint,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -86,6 +87,10 @@ class User(Base, TenantScopedMixin, TimestampMixin):
     mfa_secret: Mapped[str | None] = mapped_column(String(64), nullable=True)
     mfa_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    # Empty/null = unrestricted tenant access (admin/controller); non-empty = strict client/fund-group isolation.
+    allowed_fund_group_ids_json: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, default=list
+    )
 
 
 class Fund(Base, TenantScopedMixin, TimestampMixin):
@@ -124,6 +129,17 @@ class Fund(Base, TenantScopedMixin, TimestampMixin):
         Numeric(20, 4),
         nullable=False,
         default=Decimal("0.0000"),
+    )
+    fund_group_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("ref.fund_groups.id", ondelete="SET NULL", use_alter=True),
+        nullable=True,
+        index=True,
+    )
+    template_override_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("fs.report_templates.id", ondelete="SET NULL", use_alter=True),
+        nullable=True,
     )
 
 
